@@ -17,9 +17,30 @@ a 0–1000 grid. Raw Qwen boxes are parsed once as `[x1,y1,x2,y2]`.
 
 ## Local models
 
+Install Python dependencies into the environment that launches ComfyUI. For a
+Windows portable install, run this from the ComfyUI parent directory:
+
+```powershell
+.\python_embeded\python.exe -s -m pip install -r .\ComfyUI\custom_nodes\comfyui-fms\requirements.txt
+```
+
+The OCR model layout is:
+
+```text
+ComfyUI/models/
+├── craft/craft_mlt_25k.pth
+└── onnx/fms/
+    ├── paddleocr/
+    │   ├── PP-OCRv6_medium_det_onnx/{inference.onnx,inference.yml}
+    │   └── PP-OCRv6_medium_rec_onnx/{inference.onnx,inference.yml}
+    └── ppocrv5-mobile/{ch_PP-OCRv5_det_mobile.onnx,en_PP-OCRv5_rec_mobile.onnx,ch_ppocr_mobile_v2.0_cls_mobile.onnx}
+```
+
 - Put the [Qwen3-VL 32B Instruct model](https://huggingface.co/unsloth/Qwen3-VL-32B-Instruct-GGUF)
   and mmproj below `ComfyUI/models/llm/GGUF`, set `FMS_QWEN32_MODEL_DIR`, or use
-  the installed LM Studio directory. Both Qwen stages use local files only.
+  absolute paths in the nodes. Both Qwen stages use local files only. The
+  reference workflows use portable filenames resolved from the model folder or
+  `FMS_QWEN32_MODEL_DIR`.
 - Put `yolo26x.pt` below `ComfyUI/models/ultralytics/bbox`. The person node uses
   this exact local model and never downloads or silently substitutes weights.
 - Put `sam3.1_multiplex_fp16.safetensors` in `ComfyUI/models/checkpoints`.
@@ -28,6 +49,15 @@ a 0–1000 grid. Raw Qwen boxes are parsed once as `[x1,y1,x2,y2]`.
   workflow wiring does not need an additional socket.
 - Put `llama-server` on `PATH`, set `FMS_LLAMA_SERVER_BIN`, or enter its path in
   either Qwen node.
+- Keep the existing ONNX Runtime backend supplied by the Comfy environment:
+  `onnxruntime-gpu` for CUDA or `onnxruntime` for CPU. FMS does not force one
+  backend over the other in `requirements.txt`.
+- Put PP-OCR weights below `ComfyUI/models/onnx/fms`: the official PaddleOCR
+  PP-OCRv6 medium ONNX design directories in `paddleocr`, and PP-OCRv5 mobile
+  photo weights in `ppocrv5-mobile`. Put `craft_mlt_25k.pth` in
+  `ComfyUI/models/craft`.
+  Exact filenames and SHA-256 hashes are listed in `ocr_models.json`.
+  `FMS_ONNX_MODEL_DIR` and `FMS_CRAFT_MODEL_DIR` can override these roots.
 
 Each 32B node uses one serialized server slot, no RAM prompt cache, and stops its
 hidden `llama-server` process after the stage call.
@@ -71,9 +101,11 @@ The fusion node preserves accepted first-pass anchors, admits distinct nested
 design children, and removes same-category duplicates. Background regions and
 other broad design surfaces remain audit-only in SAM.
 
-RapidOCR runs for every route and is pinned to `3.9.1` in the repo-local
-`_deps/rapidocr391` runtime. Designs use the local PP-OCRv6 medium detector and
-English recognizer at maximum-side scales 640, 1600, and 3200 with the model's normal
+The OCR node runs for every route. Designs use the official PaddleOCR 3.7.0
+pipeline with local PP-OCRv6 medium detector and recognizer ONNX exports.
+RapidOCR 3.9.1 is used only by the unchanged photo-route PP-OCRv5 mobile
+profile; it is not fused with the design result. Designs run the English
+recognizer at maximum-side scales 640, 1600, and 3200 with the model's normal
 `unclip=1.4` recognition geometry. Large, high-confidence design title lines
 are then eligible for one CRAFT full-page geometry pass. CRAFT consumes only
 image pixels and contributes character-region/affinity boxes; it never changes

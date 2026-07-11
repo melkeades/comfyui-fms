@@ -4,8 +4,9 @@ import copy
 import difflib
 import hashlib
 import importlib
+import importlib.metadata
+import os
 import re
-import sys
 import time
 from pathlib import Path
 from typing import Any
@@ -15,22 +16,32 @@ from PIL import Image
 
 try:
     from .craft_title import CraftTitleRefiner
+    from .runtime_paths import fms_onnx_dir
 except ImportError:
     from craft_title import CraftTitleRefiner
+    from runtime_paths import fms_onnx_dir
 
 
-REPO_ROOT = Path(__file__).resolve().parent
-RAPIDOCR_ROOT = REPO_ROOT / "_deps" / "rapidocr391"
-MODEL_ROOT = REPO_ROOT / "_deps" / "ocr" / "ppocrv6-medium"
-PHOTO_MODEL_ROOT = REPO_ROOT / "_deps" / "ocr" / "ppocrv5-mobile"
+MODEL_ROOT = fms_onnx_dir() / "paddleocr"
+DESIGN_DETECTOR_ROOT = MODEL_ROOT / "PP-OCRv6_medium_det_onnx"
+DESIGN_RECOGNIZER_ROOT = MODEL_ROOT / "PP-OCRv6_medium_rec_onnx"
+PHOTO_MODEL_ROOT = fms_onnx_dir() / "ppocrv5-mobile"
 MODEL_FILES = {
-    "detector": (
-        MODEL_ROOT / "PP-OCRv6_det_medium.onnx",
-        "92078b7355007ccfffcd4c8cd441a3afd4538904d06881b29a155e1e679907c2",
+    "detector_model": (
+        DESIGN_DETECTOR_ROOT / "inference.onnx",
+        "eb13b44b25bb36f89528b68720af8a61d9cf381176107f465db1757b65d086e1",
     ),
-    "recognizer": (
-        MODEL_ROOT / "PP-OCRv6_rec_medium.onnx",
-        "eef444829dbbe18d7fea59a3f6eb75647518d2b3a9568d27c92e42940204894b",
+    "detector_config": (
+        DESIGN_DETECTOR_ROOT / "inference.yml",
+        "7298d5ead546584af2504d03355f881ac7a7bc0eb1e282d3e159277c1d0af871",
+    ),
+    "recognizer_model": (
+        DESIGN_RECOGNIZER_ROOT / "inference.onnx",
+        "9c09abf0957f7968c7586464b7397b84ad2387a0497a351af40e9acc71b673ba",
+    ),
+    "recognizer_config": (
+        DESIGN_RECOGNIZER_ROOT / "inference.yml",
+        "991b700facf5b50a7de193468207d5f4255b538dde0d312ae3b7c7a9b6873129",
     ),
 }
 # A deliberately coarse pass is needed for display typography whose glyphs are
@@ -51,15 +62,37 @@ def _sha256(path: Path) -> str:
 
 def preflight_design_ocr() -> dict[str, Any]:
     global _VERIFIED
-    if not (RAPIDOCR_ROOT / "rapidocr" / "__init__.py").is_file():
+    try:
+        importlib.import_module("paddleocr")
+    except ImportError as exc:
         raise RuntimeError(
-            "Repo-local rapidocr==3.9.1 is missing. Install it with "
-            "python -m pip install --no-deps --target _deps/rapidocr391 rapidocr==3.9.1"
+            "paddleocr==3.7.0 is missing from the ComfyUI Python environment. "
+            "Install this node's requirements with that same Python executable."
+        ) from exc
+    try:
+        version = importlib.metadata.version("paddleocr")
+    except importlib.metadata.PackageNotFoundError:
+        version = "unknown"
+    if version != "3.7.0":
+        raise RuntimeError(
+            f"FMS requires paddleocr==3.7.0, but ComfyUI loaded {version}. "
+            "Upgrade it using the ComfyUI Python executable and restart ComfyUI."
         )
+    try:
+        onnxruntime = importlib.import_module("onnxruntime")
+    except ImportError as exc:
+        raise RuntimeError(
+            "ONNX Runtime is missing from the ComfyUI Python environment. Install "
+            "onnxruntime-gpu for CUDA or onnxruntime for CPU, then restart ComfyUI."
+        ) from exc
     hashes: dict[str, str] = {}
     for name, (path, expected) in MODEL_FILES.items():
         if not path.is_file():
-            raise RuntimeError(f"Local PP-OCRv6 medium {name} is missing: {path}")
+            raise RuntimeError(
+                f"Official PP-OCRv6 medium {name} is missing: {path}. "
+                "Install both official ONNX model directories under "
+                "ComfyUI/models/onnx/fms/paddleocr."
+            )
         actual = _sha256(path) if not _VERIFIED else expected
         if actual.casefold() != expected.casefold():
             raise RuntimeError(
@@ -68,28 +101,38 @@ def preflight_design_ocr() -> dict[str, Any]:
         hashes[name] = actual
     _VERIFIED = True
     return {
-        "rapidocr_version": "3.9.1",
+        "paddleocr_version": version,
         "model": "PP-OCRv6-medium",
         "model_root": str(MODEL_ROOT),
         "hashes": hashes,
         "scales": list(DESIGN_SCALES),
         "backend": "onnxruntime",
+        "onnxruntime_version": str(getattr(onnxruntime, "__version__", "unknown")),
+        "providers": list(onnxruntime.get_available_providers()),
     }
 
 
 def _load_rapidocr() -> Any:
+    try:
+        rapidocr = importlib.import_module("rapidocr")
+        version = importlib.metadata.version("rapidocr")
+    except (ImportError, importlib.metadata.PackageNotFoundError) as exc:
+        raise RuntimeError(
+            "rapidocr==3.9.1 is required only for the photo-route PP-OCRv5 "
+            "profile. Install this node's requirements in the ComfyUI Python environment."
+        ) from exc
+    if version != "3.9.1":
+        raise RuntimeError(f"Photo OCR requires rapidocr==3.9.1, but ComfyUI loaded {version}.")
+    return rapidocr
+
+
+def _load_paddleocr() -> Any:
+    # Explicit local model directories below make these download guards a
+    # second line of defense, not a model-discovery mechanism.
+    os.environ.setdefault("PADDLE_PDX_DISABLE_MODEL_SOURCE_CHECK", "True")
+    os.environ.setdefault("PADDLE_PDX_MODEL_SOURCE", "BOS")
     preflight_design_ocr()
-    loaded = sys.modules.get("rapidocr")
-    if loaded is not None:
-        loaded_path = Path(str(getattr(loaded, "__file__", ""))).resolve()
-        if RAPIDOCR_ROOT.resolve() not in loaded_path.parents:
-            raise RuntimeError(
-                "A different RapidOCR build is already loaded. Restart ComfyUI so the "
-                "repo-local rapidocr==3.9.1 design runtime can load first."
-            )
-        return loaded
-    sys.path.insert(0, str(RAPIDOCR_ROOT))
-    return importlib.import_module("rapidocr")
+    return importlib.import_module("paddleocr").PaddleOCR
 
 
 def _axis_box(polygon: Any) -> dict[str, float]:
@@ -97,6 +140,18 @@ def _axis_box(polygon: Any) -> dict[str, float]:
     x1, y1 = points.min(axis=0)
     x2, y2 = points.max(axis=0)
     return {"x": float(x1), "y": float(y1), "width": float(x2 - x1), "height": float(y2 - y1)}
+
+
+def _json_native(value: Any) -> Any:
+    if isinstance(value, np.ndarray):
+        return value.tolist()
+    if isinstance(value, np.generic):
+        return value.item()
+    if isinstance(value, dict):
+        return {str(key): _json_native(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_json_native(item) for item in value]
+    return value
 
 
 def _xyxy(box: dict[str, float]) -> tuple[float, float, float, float]:
@@ -267,70 +322,60 @@ def merge_multiscale_detections(candidates: list[dict[str, Any]]) -> tuple[list[
 
 class DesignOCREngine:
     def __init__(self, provider: str, device_id: int = 0):
-        rapidocr = _load_rapidocr()
-        params = {
-            "Global.use_cls": False,
-            "Global.log_level": "warning",
-            "Global.return_word_box": True,
-            "Global.return_single_char_box": True,
-            "Det.engine_type": rapidocr.EngineType.ONNXRUNTIME,
-            "Det.lang_type": rapidocr.LangDet.CH,
-            "Det.model_type": rapidocr.ModelType.MEDIUM,
-            "Det.ocr_version": rapidocr.OCRVersion.PPOCRV6,
-            "Det.model_path": str(MODEL_FILES["detector"][0]),
-            "Rec.engine_type": rapidocr.EngineType.ONNXRUNTIME,
-            "Rec.lang_type": rapidocr.LangRec.EN,
-            "Rec.model_type": rapidocr.ModelType.MEDIUM,
-            "Rec.ocr_version": rapidocr.OCRVersion.PPOCRV6,
-            "Rec.model_path": str(MODEL_FILES["recognizer"][0]),
-            "EngineConfig.onnxruntime.providers": [(provider, {"device_id": int(device_id)})],
-        }
-        self.engine = rapidocr.RapidOCR(params=params)
-        det_utils = importlib.import_module("rapidocr.ch_ppocr_det.utils")
-        self.det_preprocess_class = det_utils.DetPreProcess
-        self.profile = preflight_design_ocr()
-        self.craft = CraftTitleRefiner("cuda" if provider == "CUDAExecutionProvider" else "cpu")
-
-    def _set_scale(self, scale: int) -> None:
-        """Force RapidOCR's detector to honor the advertised maximum side.
-
-        RapidOCR 3.9.1 otherwise replaces max-side requests with internal
-        960/1500/2000 buckets in TextDetector.get_preprocess().
-        """
-        self.engine.max_side_len = int(scale)
-        detector = self.engine.text_det
-        preprocess_class = self.det_preprocess_class
-        detector.get_preprocess = lambda _max_wh, _scale=int(scale): preprocess_class(
-            _scale, "max", detector.mean, detector.std
+        PaddleOCR = _load_paddleocr()
+        device = f"gpu:{int(device_id)}" if provider == "CUDAExecutionProvider" else "cpu"
+        provider_options = {"device_id": int(device_id)} if provider != "CPUExecutionProvider" else {}
+        self.engine = PaddleOCR(
+            text_detection_model_name="PP-OCRv6_medium_det",
+            text_detection_model_dir=str(DESIGN_DETECTOR_ROOT),
+            text_recognition_model_name="PP-OCRv6_medium_rec",
+            text_recognition_model_dir=str(DESIGN_RECOGNIZER_ROOT),
+            use_doc_orientation_classify=False,
+            use_doc_unwarping=False,
+            use_textline_orientation=False,
+            engine="onnxruntime",
+            device=device,
+            engine_config={"providers": [provider], "provider_options": [provider_options]},
+            text_det_limit_side_len=max(DESIGN_SCALES),
+            text_det_limit_type="max",
+            text_det_unclip_ratio=RECOGNITION_UNCLIP_RATIO,
+            text_rec_score_thresh=0.50,
+            return_word_box=True,
         )
+        self.profile = preflight_design_ocr()
+        self.profile.update({"provider": provider, "device_id": int(device_id), "pipeline": "official-paddleocr"})
+        self.craft = CraftTitleRefiner("cuda" if provider == "CUDAExecutionProvider" else "cpu")
 
     def run(self, image: Image.Image, artifact_dir: Path | None = None) -> tuple[list[dict[str, Any]], dict[str, Any]]:
         started = time.perf_counter()
-        image_bgr = self.engine.load_img(image.convert("RGB"))
-        height, width = image_bgr.shape[:2]
+        rgb = np.asarray(image.convert("RGB"), dtype=np.uint8)
+        # PaddleOCR's ndarray interface follows OpenCV BGR convention. This is
+        # equivalent to its file loader and avoids a temporary product input.
+        model_input = rgb[..., ::-1].copy()
+        height, width = rgb.shape[:2]
         all_candidates: list[dict[str, Any]] = []
         scale_audits: list[dict[str, Any]] = []
         for scale in DESIGN_SCALES:
-            self._set_scale(scale)
-            output = self.engine(
-                image.convert("RGB"),
-                use_det=True,
-                use_cls=False,
-                use_rec=True,
+            outputs = list(self.engine.predict(
+                model_input,
+                use_doc_orientation_classify=False,
+                use_doc_unwarping=False,
+                use_textline_orientation=False,
+                text_det_limit_side_len=int(scale),
+                text_det_limit_type="max",
+                text_det_unclip_ratio=RECOGNITION_UNCLIP_RATIO,
+                text_rec_score_thresh=0.50,
                 return_word_box=True,
-                return_single_char_box=True,
-                text_score=0.50,
-                box_thresh=0.50,
-                unclip_ratio=RECOGNITION_UNCLIP_RATIO,
-            )
+            ))
+            output = outputs[0] if outputs else {}
             scale_items: list[dict[str, Any]] = []
-            boxes = list(output.boxes) if output.boxes is not None else []
-            texts = list(output.txts) if output.txts is not None else []
-            scores = list(output.scores) if output.scores is not None else []
-            words = list(output.word_results) if output.word_results is not None else []
+            boxes = list(output.get("rec_polys") or [])
+            texts = list(output.get("rec_texts") or [])
+            scores = list(output.get("rec_scores") or [])
+            words = list(output.get("text_word_boxes") or [])
             for index, (polygon, text) in enumerate(zip(boxes, texts)):
                 score = float(scores[index]) if index < len(scores) else 1.0
-                word_result = words[index] if index < len(words) else None
+                word_result = _json_native(words[index]) if index < len(words) else None
                 detector_box = _axis_box(polygon)
                 item = {
                     "text": " ".join(str(text).split()),
@@ -342,7 +387,7 @@ class DesignOCREngine:
                         round((detector_box["y"] + detector_box["height"]) / height * 1000),
                         round((detector_box["x"] + detector_box["width"]) / width * 1000),
                     ],
-                    "source": "ppocrv6-medium-multiscale",
+                    "source": "official-paddleocr-ppocrv6-medium-multiscale",
                     "scale": scale,
                     "polygon": np.asarray(polygon, dtype=float).round(3).tolist(),
                     "word_boxes": copy.deepcopy(word_result),
@@ -359,6 +404,7 @@ class DesignOCREngine:
                     "recognition_unclip_ratio": RECOGNITION_UNCLIP_RATIO,
                     "count": len(scale_items),
                     "items": scale_items,
+                    "text_det_params": _json_native(output.get("text_det_params") or {}),
                 }
             )
         merged, merge_decisions = merge_multiscale_detections(all_candidates)
@@ -370,7 +416,7 @@ class DesignOCREngine:
             "raw_candidate_count": len(all_candidates),
             "merged_count": len(refined),
             "recognition_unclip_ratio": RECOGNITION_UNCLIP_RATIO,
-            "detector_scale_override": "RapidOCR bucketed preprocessing replaced with exact max-side preprocessing",
+            "detector_scale_control": "official PaddleOCR per-call text_det_limit_side_len",
             "scale_runs": scale_audits,
             "merge_decisions": merge_decisions,
             "title_geometry": craft_audit,
@@ -387,7 +433,10 @@ def create_photo_engine(provider: str, device_id: int = 0) -> Any:
     }
     missing = [str(path) for path in paths.values() if not path.is_file()]
     if missing:
-        raise RuntimeError(f"Repo-local PP-OCRv5 mobile photo models are missing: {missing}")
+        raise RuntimeError(
+            "PP-OCRv5 mobile photo models are missing from ComfyUI/models/onnx/fms: "
+            f"{missing}"
+        )
     return rapidocr.RapidOCR(
         params={
             "Global.use_cls": True,

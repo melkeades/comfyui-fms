@@ -7,8 +7,8 @@
     "class_type": "FMSQwen32BLlamaFirstPass",
     "inputs": {
       "images": ["1", 0],
-      "model_path": "D:\\lmstudio\\unsloth\\Qwen3-VL-32B-Instruct-GGUF\\Qwen3-VL-32B-Instruct-Q4_K_S.gguf",
-      "mmproj_path": "D:\\lmstudio\\unsloth\\Qwen3-VL-32B-Instruct-GGUF\\mmproj-F32.gguf",
+      "model_path": "Qwen3-VL-32B-Instruct-Q4_K_S.gguf",
+      "mmproj_path": "mmproj-F32.gguf",
       "llama_server_bin": "",
       "device": "cuda:0",
       "ctx": 10240,
@@ -30,7 +30,7 @@
     "inputs": {
       "images": ["1", 0],
       "first_pass_records_json": ["2", 0],
-      "model_path": "H:\\cg-git\\ComfyUI\\models\\ultralytics\\bbox\\yolo26x.pt",
+      "model_path": "yolo26x.pt",
       "device": "cuda:0",
       "imgsz": 1280,
       "add_confidence": 0.60,
@@ -43,8 +43,8 @@
     "inputs": {
       "images": ["1", 0],
       "first_pass_records_json": ["13", 0],
-      "model_path": "D:\\lmstudio\\unsloth\\Qwen3-VL-32B-Instruct-GGUF\\Qwen3-VL-32B-Instruct-Q4_K_S.gguf",
-      "mmproj_path": "D:\\lmstudio\\unsloth\\Qwen3-VL-32B-Instruct-GGUF\\mmproj-F32.gguf",
+      "model_path": "Qwen3-VL-32B-Instruct-Q4_K_S.gguf",
+      "mmproj_path": "mmproj-F32.gguf",
       "llama_server_bin": "",
       "device": "cuda:0",
       "ctx": 10240,
@@ -71,7 +71,7 @@
     }
   },
   "5": {
-    "class_type": "FMSRapidOCRRefine",
+    "class_type": "FMSOCRRefine",
     "inputs": {
       "images": ["1", 0],
       "fused_records_json": ["4", 0],

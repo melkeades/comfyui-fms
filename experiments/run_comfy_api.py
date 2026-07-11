@@ -23,6 +23,7 @@ PUBLIC_NODES = {
     "FMSQwen32BLlamaSecondPass",
     "FMSCaptionFusion",
     "FMSRapidOCRRefine",
+    "FMSOCRRefine",
     "FMSSAM3ModelLoader",
     "FMSSAM3BBoxCorrect",
 }
@@ -46,7 +47,9 @@ def main() -> int:
     args = parser.parse_args()
 
     out_dir = artifact_dir("_artifacts/comfy_api", args.run_name)
-    object_info = request_json(f"{args.server}/object_info", timeout=120)
+    object_info = {}
+    for node_name in sorted(PUBLIC_NODES):
+        object_info.update(request_json(f"{args.server}/object_info/{node_name}", timeout=120))
     missing = sorted(PUBLIC_NODES - set(object_info))
     if missing:
         raise RuntimeError(f"FMS public nodes not registered: {missing}")

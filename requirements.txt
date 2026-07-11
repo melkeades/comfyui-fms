@@ -1,2 +1,4 @@
+paddleocr==3.7.0
+paddlex==3.7.1
 rapidocr==3.9.1
-onnxruntime>=1.22
+ultralytics==8.4.81

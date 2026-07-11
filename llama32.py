@@ -33,6 +33,7 @@ try:
         write_json,
         write_text,
     )
+    from .runtime_paths import comfy_models_dir
 except ImportError:
     from preview import render_records, save_previews
     from prompts import second_prompt, second_prompt_family
@@ -50,10 +51,10 @@ except ImportError:
         write_json,
         write_text,
     )
+    from runtime_paths import comfy_models_dir
 
 
-REPO_ROOT = Path(__file__).resolve().parent
-COMFY_ROOT = REPO_ROOT.parents[1]
+REPO_ROOT = Path(__file__).absolute().parent
 NO_MODEL = "(no Qwen3-VL GGUF model found)"
 NO_MMPROJ = "(no Qwen3-VL mmproj GGUF found)"
 READY_TIMEOUT = int(os.environ.get("FMS_LLAMA_READY_TIMEOUT", "900"))
@@ -98,10 +99,9 @@ def enforce_design_structure_policy(caption: Any, limit: int = 64) -> tuple[Any,
 def _gguf_files() -> list[Path]:
     configured = os.environ.get("FMS_QWEN32_MODEL_DIR", "").strip()
     roots = [
-        COMFY_ROOT / "models" / "llm" / "GGUF",
-        COMFY_ROOT / "models" / "LLM" / "GGUF",
+        comfy_models_dir() / "llm" / "GGUF",
+        comfy_models_dir() / "LLM" / "GGUF",
         Path(configured) if configured else None,
-        Path("D:/lmstudio/unsloth/Qwen3-VL-32B-Instruct-GGUF"),
     ]
     files: list[Path] = []
     for root in roots:
@@ -113,17 +113,40 @@ def _gguf_files() -> list[Path]:
 def gguf_models() -> list[str]:
     preferred = [path for path in _gguf_files() if "mmproj" not in path.name.lower() and "qwen3-vl-32b" in str(path).lower()]
     fallback = [path for path in _gguf_files() if "mmproj" not in path.name.lower()]
-    return [str(path) for path in (preferred or fallback)] or [NO_MODEL]
+    return _portable_model_options(preferred or fallback) or [NO_MODEL]
 
 
 def gguf_mmprojs() -> list[str]:
     preferred = [path for path in _gguf_files() if "mmproj" in path.name.lower() and "qwen3-vl-32b" in str(path).lower()]
     fallback = [path for path in _gguf_files() if "mmproj" in path.name.lower()]
-    return [str(path) for path in (preferred or fallback)] or [NO_MMPROJ]
+    return _portable_model_options(preferred or fallback) or [NO_MMPROJ]
+
+
+def _portable_model_options(paths: list[Path]) -> list[str]:
+    counts: dict[str, int] = {}
+    for path in paths:
+        counts[path.name.casefold()] = counts.get(path.name.casefold(), 0) + 1
+    return [path.name if counts[path.name.casefold()] == 1 else str(path) for path in paths]
 
 
 def preferred_choice(options: list[str], needle: str) -> str:
     return next((item for item in options if needle in item.lower()), options[0])
+
+
+def resolve_gguf_path(value: str, projector: bool = False) -> Path:
+    candidate = Path(str(value).strip().strip('"'))
+    if candidate.is_file():
+        return candidate.absolute()
+    matches = [
+        path for path in _gguf_files()
+        if path.name.casefold() == candidate.name.casefold()
+        and ("mmproj" in path.name.casefold()) == bool(projector)
+    ]
+    if len(matches) == 1:
+        return matches[0]
+    if len(matches) > 1:
+        raise RuntimeError(f"Ambiguous GGUF filename {value!r}; select an absolute path: {matches}")
+    return candidate
 
 
 def llama_devices() -> list[str]:
@@ -147,9 +170,6 @@ def resolve_server_bin(explicit: str = "") -> str:
         resolved = shutil.which(name)
         if resolved:
             return resolved
-    local = Path("C:/bin/path/llama-server.CMD")
-    if local.is_file():
-        return str(local)
     raise FileNotFoundError("llama-server is not on PATH; set llama_server_bin or FMS_LLAMA_SERVER_BIN")
 
 
@@ -236,7 +256,8 @@ class LlamaServer:
         mtmd_tokens: int,
         image_min_tokens: int | None = None,
     ) -> None:
-        model_path, mmproj_path = Path(model), Path(mmproj)
+        model_path = resolve_gguf_path(model, projector=False)
+        mmproj_path = resolve_gguf_path(mmproj, projector=True)
         if not model_path.is_file() or str(model) == NO_MODEL:
             raise FileNotFoundError(f"Qwen32 GGUF model not found: {model_path}")
         if not mmproj_path.is_file() or str(mmproj) == NO_MMPROJ:

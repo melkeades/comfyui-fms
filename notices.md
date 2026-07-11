@@ -5,14 +5,17 @@
   in `LICENSE.ai-toolkit`.
 - Qwen model weights retain their own license. The two 32B GGUF stages launch
   the locally installed llama.cpp `llama-server` with local weights only.
-- OCR uses RapidOCR 3.9.1 and ONNX Runtime with local PaddleOCR PP-OCRv6
-  medium detector/recognizer weights for designs. RapidOCR is Apache-2.0;
+- Design OCR uses the official PaddleOCR 3.7.0/PaddleX 3.7.1 ONNX pipeline with
+  local PP-OCRv6 medium detector/recognizer weights. Photo OCR uses RapidOCR
+  3.9.1 with local PP-OCRv5 mobile weights. PaddleOCR, PaddleX, and RapidOCR
+  are Apache-2.0;
   PaddleOCR code and official model weights are Apache-2.0. Their upstream
   copyright and license terms remain in force.
-- Large design-title geometry optionally uses the official NAVER Clova AI CRAFT
-  implementation and general `craft_mlt_25k` checkpoint. CRAFT is MIT licensed;
-  its upstream copyright and license terms remain in force. The repo-local
-  dependency is pinned to commit `e332dd8b718e291f51b66ff8f9ef2c98ee4474c8`.
+- Large design-title geometry optionally uses a minimal repository-shipped port
+  of the official NAVER Clova AI CRAFT inference implementation and the local
+  `craft_mlt_25k` checkpoint. CRAFT is MIT licensed; the required license is in
+  `vendor/craft/LICENSE`, and the port tracks upstream commit
+  `e332dd8b718e291f51b66ff8f9ef2c98ee4474c8`.
 - Optional person supplementation imports the locally installed Ultralytics
   package and a user-provided local YOLO checkpoint. Ultralytics software and
   model weights retain their own AGPL-3.0 or separately purchased enterprise

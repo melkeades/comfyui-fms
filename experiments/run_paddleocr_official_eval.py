@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import sys
 import time
 from pathlib import Path
 
@@ -11,11 +12,14 @@ from PIL import Image, ImageDraw
 
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-os.environ.setdefault("PADDLE_PDX_CACHE_HOME", str(REPO_ROOT / "_deps" / "paddleocr370-cache"))
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+os.environ.setdefault("PADDLE_PDX_CACHE_HOME", str(REPO_ROOT / "_artifacts" / "cache" / "paddleocr370"))
 os.environ.setdefault("PADDLE_PDX_DISABLE_MODEL_SOURCE_CHECK", "True")
 os.environ.setdefault("PADDLE_PDX_MODEL_SOURCE", "BOS")
 
 from paddleocr import PaddleOCR  # noqa: E402
+from runtime_paths import fms_onnx_dir  # noqa: E402
 
 
 def records_by_stem(path: Path) -> dict[str, dict]:
@@ -78,7 +82,9 @@ def main() -> int:
     root.mkdir(parents=True, exist_ok=True)
     ocr = PaddleOCR(
         text_detection_model_name="PP-OCRv6_medium_det",
+        text_detection_model_dir=str(fms_onnx_dir() / "paddleocr" / "PP-OCRv6_medium_det_onnx"),
         text_recognition_model_name="PP-OCRv6_medium_rec",
+        text_recognition_model_dir=str(fms_onnx_dir() / "paddleocr" / "PP-OCRv6_medium_rec_onnx"),
         use_doc_orientation_classify=False,
         use_doc_unwarping=False,
         use_textline_orientation=False,

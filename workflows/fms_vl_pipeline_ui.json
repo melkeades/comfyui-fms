@@ -32,8 +32,8 @@
       ],
       "properties": {"Node name for S&R": "FMSQwen32BLlamaFirstPass"},
       "widgets_values": [
-        "D:\\lmstudio\\unsloth\\Qwen3-VL-32B-Instruct-GGUF\\Qwen3-VL-32B-Instruct-Q4_K_S.gguf",
-        "D:\\lmstudio\\unsloth\\Qwen3-VL-32B-Instruct-GGUF\\mmproj-F32.gguf",
+        "Qwen3-VL-32B-Instruct-Q4_K_S.gguf",
+        "mmproj-F32.gguf",
         "",
         "cuda:0",
         10240,
@@ -70,7 +70,7 @@
       ],
       "properties": {"Node name for S&R": "FMSUltralyticsPersonSupplement"},
       "widgets_values": [
-        "H:\\cg-git\\ComfyUI\\models\\ultralytics\\bbox\\yolo26x.pt",
+        "yolo26x.pt",
         "cuda:0",
         1280,
         0.60,
@@ -98,8 +98,8 @@
       ],
       "properties": {"Node name for S&R": "FMSQwen32BLlamaSecondPass"},
       "widgets_values": [
-        "D:\\lmstudio\\unsloth\\Qwen3-VL-32B-Instruct-GGUF\\Qwen3-VL-32B-Instruct-Q4_K_S.gguf",
-        "D:\\lmstudio\\unsloth\\Qwen3-VL-32B-Instruct-GGUF\\mmproj-F32.gguf",
+        "Qwen3-VL-32B-Instruct-Q4_K_S.gguf",
+        "mmproj-F32.gguf",
         "",
         "cuda:0",
         10240,
@@ -139,7 +139,7 @@
     },
     {
       "id": 5,
-      "type": "FMSRapidOCRRefine",
+      "type": "FMSOCRRefine",
       "pos": [2760, 120],
       "size": [480, 460],
       "flags": {},
@@ -155,7 +155,7 @@
         {"name": "PREVIEW", "type": "IMAGE", "links": [15]},
         {"name": "OUTPUT_DIR", "type": "STRING", "links": null}
       ],
-      "properties": {"Node name for S&R": "FMSRapidOCRRefine"},
+      "properties": {"Node name for S&R": "FMSOCRRefine"},
       "widgets_values": ["auto", "CUDAExecutionProvider", 0, 0.55, "_artifacts/vl_pipeline", "reference-ui"]
     },
     {

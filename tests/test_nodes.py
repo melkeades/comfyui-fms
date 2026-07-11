@@ -22,6 +22,7 @@ def test_public_node_registry():
         "FMSQwen32BLlamaSecondPass",
         "FMSCaptionFusion",
         "FMSRapidOCRRefine",
+        "FMSOCRRefine",
         "FMSSAM3ModelLoader",
         "FMSSAM3BBoxCorrect",
     }
@@ -48,6 +49,7 @@ def test_reference_workflow_inserts_person_supplement_without_rewiring_later_sta
     assert workflow["3"]["inputs"]["first_pass_records_json"] == ["13", 0]
     assert workflow["4"]["inputs"]["first_pass_records_json"] == ["13", 0]
     assert workflow["5"]["inputs"]["fused_records_json"] == ["4", 0]
+    assert workflow["5"]["class_type"] == "FMSOCRRefine"
     assert workflow["7"]["inputs"]["ocr_records_json"] == ["5", 0]
 
 

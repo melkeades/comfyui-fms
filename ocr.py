@@ -483,7 +483,7 @@ def refine_caption(caption: dict[str, Any], detections: list[dict[str, Any]], wi
     }
 
 
-class FMSRapidOCRRefine:
+class FMSOCRRefine:
     @classmethod
     def INPUT_TYPES(cls):
         return {
@@ -503,6 +503,10 @@ class FMSRapidOCRRefine:
     RETURN_NAMES = ("OCR_RECORDS_JSON", "OCR_AUDIT_JSON", "PREVIEW", "OUTPUT_DIR")
     FUNCTION = "run"
     CATEGORY = "fms/vl-caption"
+    DESCRIPTION = (
+        "Route-independent OCR refinement: official PaddleOCR PP-OCRv6 + CRAFT "
+        "for designs, and RapidOCR PP-OCRv5 for photos."
+    )
 
     def run(self, images, fused_records_json, ocr_mode, gpu_provider, device_id, min_confidence, output_dir, run_name=""):
         records = payload_records(fused_records_json)
@@ -565,3 +569,7 @@ class FMSRapidOCRRefine:
         write_json(out_dir / "records.json", payload)
         write_json(out_dir / "ocr-decisions.json", audit_payload)
         return dumps(payload), dumps(audit_payload), previews, str(out_dir)
+
+
+# Backward-compatible node ID for existing saved workflows.
+FMSRapidOCRRefine = FMSOCRRefine

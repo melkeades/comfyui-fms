@@ -27,6 +27,7 @@ try:
         tensor_to_pil,
         write_json,
     )
+    from .runtime_paths import comfy_models_dir
 except ImportError:
     from fusion import element_category
     from records import (
@@ -42,10 +43,9 @@ except ImportError:
         tensor_to_pil,
         write_json,
     )
+    from runtime_paths import comfy_models_dir
 
 
-REPO_ROOT = Path(__file__).resolve().parent
-COMFY_ROOT = REPO_ROOT.parents[1]
 NO_MODEL = "(no local Ultralytics person model found)"
 AUDIT_CONFIDENCE = 0.45
 NMS_IOU = 0.70
@@ -66,10 +66,10 @@ MIN_OVERLAP_SIDE_OVERFLOW = 0.12
 GROUP_RE = re.compile(r"\b(couple|family|crowd|group|people)\b", re.IGNORECASE)
 
 
-def ultralytics_models() -> list[str]:
+def _ultralytics_files() -> list[Path]:
     roots = [
-        COMFY_ROOT / "models" / "ultralytics" / "bbox",
-        COMFY_ROOT / "models" / "ultralytics",
+        comfy_models_dir() / "ultralytics" / "bbox",
+        comfy_models_dir() / "ultralytics",
     ]
     files: list[Path] = []
     for root in roots:
@@ -77,7 +77,15 @@ def ultralytics_models() -> list[str]:
             files.extend(path.resolve() for path in root.rglob("*.pt") if path.is_file())
     unique = sorted(set(files))
     people = [path for path in unique if path.name.casefold() in {"yolo26x.pt", "yolo11x.pt"}]
-    return [str(path) for path in (people or unique)] or [NO_MODEL]
+    return people or unique
+
+
+def ultralytics_models() -> list[str]:
+    paths = _ultralytics_files()
+    counts: dict[str, int] = {}
+    for path in paths:
+        counts[path.name.casefold()] = counts.get(path.name.casefold(), 0) + 1
+    return [path.name if counts[path.name.casefold()] == 1 else str(path) for path in paths] or [NO_MODEL]
 
 
 def preferred_model(options: list[str]) -> str:
@@ -428,6 +436,10 @@ class FMSUltralyticsPersonSupplement:
 
     def _load_model(self, model_path: str):
         path = Path(str(model_path))
+        if not path.is_file():
+            matches = [candidate for candidate in _ultralytics_files() if candidate.name.casefold() == path.name.casefold()]
+            if len(matches) == 1:
+                path = matches[0]
         if str(model_path) == NO_MODEL or not path.is_file():
             raise FileNotFoundError(f"Local Ultralytics model not found: {path}")
         if self.model_factory is not None:

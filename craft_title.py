@@ -2,16 +2,14 @@ from __future__ import annotations
 
 """CRAFT geometry refinement for large design-route title text.
 
-The runtime uses the official MIT-licensed CRAFT implementation by NAVER Clova
-AI from a repo-local dependency checkout.  CRAFT is a detector only: PP-OCRv6
-continues to own recognition and all non-title boxes.
+The runtime uses a minimal MIT-attributed port of the official NAVER Clova AI
+CRAFT inference code shipped with this node. CRAFT is a detector only:
+PP-OCRv6 continues to own recognition and all non-title boxes.
 """
 
 import hashlib
-import importlib
 import math
 import re
-import sys
 import time
 from pathlib import Path
 from typing import Any
@@ -20,10 +18,28 @@ import cv2
 import numpy as np
 from PIL import Image
 
+try:
+    from .runtime_paths import craft_model_dir
+    from .vendor.craft import (
+        CRAFT,
+        adjust_result_coordinates,
+        get_detection_boxes,
+        heatmap_image,
+        normalize_mean_variance,
+        resize_aspect_ratio,
+    )
+except ImportError:
+    from runtime_paths import craft_model_dir
+    from vendor.craft import (
+        CRAFT,
+        adjust_result_coordinates,
+        get_detection_boxes,
+        heatmap_image,
+        normalize_mean_variance,
+        resize_aspect_ratio,
+    )
 
-REPO_ROOT = Path(__file__).resolve().parent
-CRAFT_ROOT = REPO_ROOT / "_deps" / "craft-official"
-CRAFT_WEIGHT = CRAFT_ROOT / "weights" / "craft_mlt_25k.pth"
+CRAFT_WEIGHT = craft_model_dir() / "craft_mlt_25k.pth"
 CRAFT_WEIGHT_SHA256 = "4a5efbfb48b4081100544e75e1e2b57f8de3d84f213004b14b85fd4b3748db17"
 CRAFT_SOURCE_COMMIT = "e332dd8b718e291f51b66ff8f9ef2c98ee4474c8"
 CRAFT_CANVAS_SIZE = 1920
@@ -43,16 +59,11 @@ def _sha256(path: Path) -> str:
 
 def preflight_craft() -> dict[str, Any]:
     global _VERIFIED
-    required = [CRAFT_ROOT / "craft.py", CRAFT_ROOT / "craft_utils.py", CRAFT_ROOT / "imgproc.py"]
-    missing = [str(path) for path in required if not path.is_file()]
-    if missing:
-        raise RuntimeError(
-            "Repo-local official CRAFT source is missing. Clone "
-            "https://github.com/clovaai/CRAFT-pytorch into _deps/craft-official. "
-            f"Missing: {missing}"
-        )
     if not CRAFT_WEIGHT.is_file():
-        raise RuntimeError(f"Repo-local CRAFT general checkpoint is missing: {CRAFT_WEIGHT}")
+        raise RuntimeError(
+            "CRAFT general checkpoint is missing. Place craft_mlt_25k.pth in "
+            f"ComfyUI/models/craft (resolved path: {CRAFT_WEIGHT})."
+        )
     actual = CRAFT_WEIGHT_SHA256 if _VERIFIED else _sha256(CRAFT_WEIGHT)
     if actual.casefold() != CRAFT_WEIGHT_SHA256:
         raise RuntimeError(
@@ -71,34 +82,6 @@ def preflight_craft() -> dict[str, Any]:
         "low_text": CRAFT_LOW_TEXT,
         "refiner_model": None,
     }
-
-
-def _load_official_modules() -> tuple[Any, Any, Any]:
-    preflight_craft()
-    # The 2019 source imports model_urls, removed by recent torchvision.  CRAFT
-    # constructs VGG with pretrained=False because its checkpoint contains the
-    # complete backbone, so this compatibility attribute never triggers a
-    # network download.
-    import torchvision.models.vgg as torchvision_vgg
-
-    if not hasattr(torchvision_vgg, "model_urls"):
-        torchvision_vgg.model_urls = {
-            "vgg16_bn": "https://download.pytorch.org/models/vgg16_bn-6c64b313.pth"
-        }
-    loaded = sys.modules.get("craft")
-    if loaded is not None:
-        loaded_path = Path(str(getattr(loaded, "__file__", ""))).resolve()
-        if CRAFT_ROOT.resolve() not in loaded_path.parents:
-            raise RuntimeError(
-                "A different module named 'craft' is already loaded. Restart ComfyUI "
-                "before using the repo-local official CRAFT runtime."
-            )
-    if str(CRAFT_ROOT) not in sys.path:
-        sys.path.insert(0, str(CRAFT_ROOT))
-    craft_module = importlib.import_module("craft")
-    craft_utils = importlib.import_module("craft_utils")
-    imgproc = importlib.import_module("imgproc")
-    return craft_module, craft_utils, imgproc
 
 
 def _axis_box(polygon: Any) -> dict[str, float]:
@@ -149,9 +132,18 @@ def _char_x_bounds(word_boxes: Any) -> tuple[float, float] | None:
     if not isinstance(word_boxes, (list, tuple)):
         return None
     for item in word_boxes:
-        if not isinstance(item, (list, tuple)) or len(item) < 3 or item[2] is None:
+        if not isinstance(item, (list, tuple)):
             continue
-        points = np.asarray(item[2], dtype=np.float32).reshape(-1, 2)
+        # RapidOCR exposes (word, score, polygon); official PaddleOCR exposes
+        # per-word [x1,y1,x2,y2] boxes. Accept both without changing geometry.
+        if len(item) >= 3 and isinstance(item[2], (list, tuple)):
+            points = np.asarray(item[2], dtype=np.float32).reshape(-1, 2)
+        elif len(item) == 4 and all(isinstance(value, (int, float)) for value in item):
+            x1, _y1, x2, _y2 = item
+            xs.extend([float(x1), float(x2)])
+            continue
+        else:
+            continue
         xs.extend(points[:, 0].tolist())
     return (min(xs), max(xs)) if xs else None
 
@@ -367,10 +359,10 @@ class CraftTitleRefiner:
         started = time.perf_counter()
         import torch
 
-        craft_module, self.craft_utils, self.imgproc = _load_official_modules()
+        preflight_craft()
         self.torch = torch
         self.device = torch.device("cuda" if device == "cuda" and torch.cuda.is_available() else "cpu")
-        self.net = craft_module.CRAFT()
+        self.net = CRAFT()
         state = torch.load(CRAFT_WEIGHT, map_location="cpu", weights_only=True)
         state = {str(key).removeprefix("module."): value for key, value in state.items()}
         self.net.load_state_dict(state, strict=True)
@@ -400,10 +392,10 @@ class CraftTitleRefiner:
         total_started = time.perf_counter()
         preprocess_started = time.perf_counter()
         rgb = np.asarray(image.convert("RGB"))
-        resized, ratio, _heatmap_size = self.imgproc.resize_aspect_ratio(
+        resized, ratio, _heatmap_size = resize_aspect_ratio(
             rgb, CRAFT_CANVAS_SIZE, interpolation=cv2.INTER_LINEAR, mag_ratio=1.0
         )
-        tensor = torch.from_numpy(self.imgproc.normalizeMeanVariance(resized)).permute(2, 0, 1)
+        tensor = torch.from_numpy(normalize_mean_variance(resized)).permute(2, 0, 1)
         tensor = tensor.unsqueeze(0).to(self.device, non_blocking=True)
         if self.device.type == "cuda":
             torch.cuda.synchronize(self.device)
@@ -419,16 +411,15 @@ class CraftTitleRefiner:
         post_started = time.perf_counter()
         score_text = output[0, :, :, 0].float().cpu().numpy()
         score_link = output[0, :, :, 1].float().cpu().numpy()
-        boxes, _polygons = self.craft_utils.getDetBoxes(
+        boxes = get_detection_boxes(
             score_text,
             score_link,
             CRAFT_TEXT_THRESHOLD,
             CRAFT_LINK_THRESHOLD,
             CRAFT_LOW_TEXT,
-            False,
         )
         inverse_ratio = 1.0 / ratio
-        boxes = self.craft_utils.adjustResultCoordinates(boxes, inverse_ratio, inverse_ratio)
+        boxes = adjust_result_coordinates(boxes, inverse_ratio, inverse_ratio)
         detections: list[dict[str, Any]] = []
         for index, polygon in enumerate(boxes):
             box = _axis_box(polygon)
@@ -452,8 +443,8 @@ class CraftTitleRefiner:
         if artifact_dir is not None:
             artifact_started = time.perf_counter()
             artifact_dir.mkdir(parents=True, exist_ok=True)
-            cv2.imwrite(str(artifact_dir / "craft-character-map.png"), self.imgproc.cvt2HeatmapImg(score_text))
-            cv2.imwrite(str(artifact_dir / "craft-affinity-map.png"), self.imgproc.cvt2HeatmapImg(score_link))
+            cv2.imwrite(str(artifact_dir / "craft-character-map.png"), heatmap_image(score_text))
+            cv2.imwrite(str(artifact_dir / "craft-affinity-map.png"), heatmap_image(score_link))
             artifact_write_sec = time.perf_counter() - artifact_started
         postprocess_sec = time.perf_counter() - post_started - artifact_write_sec
         del tensor, output, _features
