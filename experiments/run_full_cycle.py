@@ -22,7 +22,7 @@ for path in (REPO_ROOT, COMFY_ROOT):
         sys.path.insert(0, str(path))
 
 from fusion import fuse_records  # noqa: E402
-from llama32 import LlamaServer, _release_comfy_models, compact_first_record  # noqa: E402
+from llama32 import LlamaServer, _release_comfy_models, compact_first_record, enforce_design_structure_policy  # noqa: E402
 from ocr import extract_detections, refine_caption, resolve_provider  # noqa: E402
 from preview import render  # noqa: E402
 from prompts import DEFAULT_ADDITIONAL_INSTRUCTIONS, second_prompt  # noqa: E402
@@ -246,16 +246,19 @@ def main() -> int:
                 first.get("route", "photo"),
                 context.get("medium", ""),
             )
-            raw = server.invoke(prompt, input_path, 3072, 0.0, 1 + index, 1.1)
+            raw = server.invoke(prompt, input_path, 3072, 0.0, 1 + index, 1.0)
             parsed, salvaged = parse_model_json(raw)
             caption = normalize_caption(parsed, "xyxy") if parsed is not None else None
+            design_policy = None
+            if caption is not None and first.get("route") == "design":
+                caption, design_policy = enforce_design_structure_policy(caption)
             for element_index, element in enumerate(caption_elements(caption)):
                 element.update(element_id=f"p2-{index:04d}-{element_index:03d}", source_stage="qwen32_llama")
             record = {
                 "schema_version": "fms-caption-v1", "index": index, "stage": "qwen32_llama",
                 "status": "ok" if caption is not None else "parse_error", "source_path": str(source),
                 "image_width": pil.width, "image_height": pil.height, "route": first["route"],
-                "caption": caption, "runtime": dict(server.last_stats), "audit": {"parse_salvaged": salvaged, "first_pass_context": context},
+                "caption": caption, "runtime": dict(server.last_stats), "audit": {"parse_salvaged": salvaged, "first_pass_context": context, "design_structure_policy": design_policy},
             }
             second_records.append(record)
             preview = render(tensor, caption or {}, "qwen32_llama")
@@ -299,7 +302,9 @@ def main() -> int:
         else:
             detections = extract_detections(photo_engine(str(source)), pil.width, pil.height)
             profile_audit = {"model": "PP-OCRv5-mobile", "rapidocr_version": "3.9.1", "scales": [2000]}
-        refined, audit = refine_caption(record["caption"], detections, pil.width, pil.height, record["route"], 0.55)
+        refined, audit = refine_caption(
+            record["caption"], detections, pil.width, pil.height, record["route"], 0.55, profile_audit
+        )
         record.update(stage="ocr", caption=refined, ocr={"provider": provider, "profile": profile_audit, "detections": detections, **audit})
         ocr_records.append(record)
         ocr_preview = render(tensor, refined, "ocr")

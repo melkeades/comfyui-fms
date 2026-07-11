@@ -134,24 +134,54 @@ FIRST_PASS_CAPTION:
 
 
 DESIGN_SECOND_PASS_PROMPT = r"""
-Inspect the image for useful visible details that are missing from the supplied
-first-pass caption. The first pass owns its existing subjects and boxes. Do not
-repeat a whole subject merely to reword it, and do not replace an existing
-subject with a broad body, clothing, background, or full-frame region.
+Perform a second, design-layout grounding inventory of the full image. This is
+not an OCR pass. Locate missing NON-TEXT visual components whose visible outer
+boundaries matter to the design, even when the first pass or later OCR already
+captures text, icons, products, or pictures inside them.
 
 Return one JSON object only:
-{"elements":[{"type":"obj","bbox":[x1,y1,x2,y2],"desc":"..."},{"type":"text","bbox":[x1,y1,x2,y2],"text":"literal text","desc":"..."}]}
+{"elements":[{"bbox":[x1,y1,x2,y2],"label":"button"}]}
+Every element has exactly the two shown keys. `label` must be exactly one of:
+button, toggle, input, card, panel, section, image, media_frame, device_frame,
+screen, logo, icon, badge, chip, avatar, navigation, toolbar. Object type is
+assigned after parsing. Return at most 64 unique elements. Never repeat the same
+label and bbox; stop immediately after the last unique component.
 
-Coordinates are normalized 0-1000 in raw [x1,y1,x2,y2] order. Add only
-separate visible details whose position matters: a face/head, hand/arm,
-leg/foot, held item, glove, sports pad, microphone, equipment, furniture,
-product, sign, screen, document, icon, logo, or readable text. A nested detail
-is valid when it is meaningfully smaller than its parent. Omit background,
-floor, sky, blur, glare, shadows, noise, unreadable text, and speculative
-content. Return {"elements":[]} when nothing useful is missing.
+Silently scan the canvas in spatial order and locate every missing instance in
+these generic design-component categories:
+- button, call-to-action, toggle, input, or other bounded control, including
+  its visible fill, border, rounded shape, or shadow rather than only its text;
+- card, panel, tile, banner, or bounded content block with a solid-color,
+  gradient, image, border, rounded-corner, or shadowed surface;
+- visibly bounded page section or horizontal band with its own coherent fill,
+  edge, divider, or surface, even when it contains several child components;
+- standalone photo, illustration, thumbnail, media frame, device frame, or
+  screen surface that is not already boxed as the same whole component;
+- logo symbol, emblem, brand mark, or complete logo lockup. Text recognition
+  alone does not substitute for the visible non-text mark;
+- icon, badge, chip, tag, avatar, decorative control, or compact visual mark;
+- visibly bounded header, navigation container, toolbar, or grouped control.
 
-All coordinates refer to the FULL UNCROPPED input canvas, including blank
-margins. Never normalize against an occupied-content crop or an inferred grid.
+A parent container and its child content are different valid components. Add a
+missing card or button even when one or more children inside it already have
+boxes. Conversely, do not duplicate a component that already has a first-pass
+box covering the same visible whole. Fit the OUTER visible component boundary,
+not an inner text line, and add each component exactly once.
+
+Do not output free-floating text or text-line boxes; OCR handles them later. Do
+not output the whole page, the full-canvas background, an inferred whitespace
+grid, a broad section with no visible surface boundary, or purely ambient
+gradient/glow/shadow/noise. Do not invent a container where no fill, edge,
+image boundary, border, corner, or coherent surface is visible. Letters or
+glyphs alone are never evidence for a component. Do not transcribe or describe
+inner text and do not invent labels outside the controlled list.
+Return {"elements":[]} only after checking every category across the full
+canvas.
+
+Coordinates are integers normalized 0-1000 in raw [x1,y1,x2,y2] order over the
+FULL UNCROPPED input canvas, including blank margins. Never normalize against
+an occupied-content crop or inferred grid. Validate every box and the JSON
+before returning it.
 
 FIRST_PASS_CAPTION:
 {{first_pass_json}}

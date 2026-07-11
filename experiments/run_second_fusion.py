@@ -16,7 +16,7 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from fusion import fuse_records  # noqa: E402
-from llama32 import LlamaServer, _release_comfy_models, compact_first_record  # noqa: E402
+from llama32 import LlamaServer, _release_comfy_models, compact_first_record, enforce_design_structure_policy  # noqa: E402
 from preview import render  # noqa: E402
 from prompts import second_prompt, second_prompt_family  # noqa: E402
 from records import (  # noqa: E402
@@ -97,6 +97,7 @@ def main() -> int:
     parser.add_argument("--mmproj", default=str(DEFAULT_MMPROJ))
     parser.add_argument("--llama-server-bin", default="")
     parser.add_argument("--device", default="cuda:0")
+    parser.add_argument("--second-only", action="store_true", help="Stop after writing the second-pass records and preview.")
     args = parser.parse_args()
 
     started = time.perf_counter()
@@ -131,9 +132,12 @@ def main() -> int:
                 first.get("route", "photo"),
                 context.get("medium", ""),
             )
-            raw = server.invoke(prompt, input_path, 3072, 0.0, index + 1, 1.1)
+            raw = server.invoke(prompt, input_path, 3072, 0.0, index + 1, 1.0)
             parsed, salvaged = parse_model_json(raw)
             caption = normalize_caption(parsed, "xyxy") if parsed is not None else None
+            design_policy = None
+            if caption is not None and family == "design":
+                caption, design_policy = enforce_design_structure_policy(caption)
             for element_index, element in enumerate(caption_elements(caption)):
                 element.update(element_id=f"p2-{index:04d}-{element_index:03d}", source_stage="qwen32_llama")
             record = {
@@ -151,6 +155,7 @@ def main() -> int:
                 "audit": {
                     "parse_salvaged": salvaged,
                     "prompt_family": family,
+                    "design_structure_policy": design_policy,
                     "first_pass_context": context,
                     "reused_first_pass_run": str(first_pass_root),
                 },
@@ -175,6 +180,33 @@ def main() -> int:
 
     write_json(second_dir / "records.json", {"schema_version": "fms-caption-v1", "items": second_records})
     make_grid(second_previews, labels, root / "02-second-pass-grid.png")
+
+    if args.second_only:
+        result = "PASS" if all(record.get("status") == "ok" for record in second_records) else "FAIL"
+        summary = {
+            "result": result,
+            "run_name": args.run_name,
+            "reused_first_pass_run": str(first_pass_root),
+            "stages_run": ["qwen32_llama"],
+            "stopped_before": "fusion",
+            "elapsed_sec": round(time.perf_counter() - started, 3),
+            "items": [
+                {
+                    "source": source.name,
+                    "source_index": first.get("source_index"),
+                    "route": first.get("route"),
+                    "prompt_family": second.get("audit", {}).get("prompt_family"),
+                    "first_count": len(caption_elements(first.get("caption"))),
+                    "second_count": len(caption_elements(second.get("caption"))),
+                    "runtime": second.get("runtime", {}),
+                }
+                for source, first, second in zip(sources, first_records, second_records)
+            ],
+            "second_grid": str(root / "02-second-pass-grid.png"),
+        }
+        write_json(root / "summary.json", summary)
+        print(json.dumps(summary, indent=2), flush=True)
+        return 0 if result == "PASS" else 2
 
     fused_records: list[dict[str, Any]] = []
     fusion_audits: list[dict[str, Any]] = []

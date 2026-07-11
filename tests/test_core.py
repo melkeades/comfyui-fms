@@ -9,10 +9,10 @@ from PIL import Image
 import numpy as np
 
 import llama32
-from craft_title import is_large_title, outward_pixel_box_to_yxyx, select_craft_title_box
+from craft_title import is_large_title, merge_same_line_title_fragments, outward_pixel_box_to_yxyx, select_craft_title_box
 from design_ocr import merge_multiscale_detections
 from fusion import element_category, fuse_records
-from llama32 import LlamaServer
+from llama32 import LlamaServer, enforce_design_structure_policy
 from ocr import extract_detections, line_box_to_yxyx, refine_caption
 from prompts import DEFAULT_ADDITIONAL_INSTRUCTIONS, first_prompt, second_prompt, second_prompt_family
 from records import (
@@ -287,7 +287,31 @@ def test_second_pass_prompt_routes_scene_media_without_fixture_rules():
     design_prompt = second_prompt(context, "design", "graphic_design")
     assert "independent spatial inventory" in photo_prompt
     assert "This is not the OCR pass" in photo_prompt
-    assert "literal text" in design_prompt
+    assert "design-layout grounding inventory" in design_prompt
+    assert "button, call-to-action" in design_prompt
+    assert "card, panel, tile" in design_prompt
+    assert "Do not output free-floating text" in design_prompt
+    assert '"type":"text"' not in design_prompt
+    assert '"type":"obj"' not in design_prompt
+    assert "glyphs alone are never evidence" in design_prompt
+    assert '"label":"button"' in design_prompt
+    assert "labels outside the controlled list" in design_prompt
+
+
+def test_design_structure_policy_deduplicates_and_rejects_uncontrolled_labels():
+    parsed = normalize_caption({"elements": [
+        {"bbox": [1, 2, 30, 40], "label": "card"},
+        {"bbox": [1, 2, 30, 40], "label": "card"},
+        {"bbox": [5, 6, 20, 25], "label": "text_block"},
+        {"bbox": [50, 60, 80, 90], "label": "button"},
+    ]}, "xyxy")
+    cleaned, audit = enforce_design_structure_policy(parsed)
+    assert [item["desc"] for item in caption_elements(cleaned)] == ["card", "button"]
+    assert audit["kept"] == 2
+    assert {item["reason"] for item in audit["dropped"]} == {
+        "exact duplicate label and bbox",
+        "label outside controlled design vocabulary",
+    }
 
 
 def test_fusion_preserves_first_pass_anchor_and_adds_detail():
@@ -404,11 +428,66 @@ def test_ppocrv6_multiscale_mapping_and_duplicate_merge_prefers_complete_text():
     assert any(item["status"] == "rejected-contained-fragment" for item in decisions)
 
 
+def test_ppocrv6_rejects_words_nested_inside_complete_same_line_detection():
+    candidates = [
+        _ocr_candidate("Shop", 1600, (100, 100, 180, 80), 0.999),
+        _ocr_candidate("Smart,", 1600, (290, 100, 230, 80), 0.999),
+        _ocr_candidate("Shop Smart,", 640, (95, 95, 430, 90), 0.998),
+    ]
+    merged, decisions = merge_multiscale_detections(candidates)
+    assert [item["text"] for item in merged] == ["Shop Smart,"]
+    assert sum(item["status"] == "rejected-contained-line-fragment" for item in decisions) == 2
+
+
+def test_ppocrv6_rejects_low_confidence_coarse_transcription_of_same_region():
+    candidates = [
+        _ocr_candidate("Curlace", 640, (100, 100, 160, 70), 0.84),
+        _ocr_candidate("Contact", 3200, (108, 108, 150, 50), 0.999),
+    ]
+    merged, decisions = merge_multiscale_detections(candidates)
+    assert [item["text"] for item in merged] == ["Contact"]
+    assert any(item["status"] == "rejected-overlapping-alternative" for item in decisions)
+
+
+def test_craft_supported_caption_title_recovery_adds_text_without_mutating_object():
+    base = caption([
+        {
+            "type": "obj",
+            "bbox": [200, 80, 460, 920],
+            "desc": 'Large, faint text reading "GENERIC TITLE" behind a foreground figure.',
+            "element_id": "title-object",
+        }
+    ])
+    before = json.dumps(caption_elements(base)[0], sort_keys=True)
+    profile = {
+        "title_geometry": {
+            "detections": [
+                {
+                    "craft_id": "craft-support",
+                    "confidence": 0.94,
+                    "bbox_px": {"x": 330.0, "y": 220.0, "width": 180.0, "height": 180.0},
+                }
+            ]
+        }
+    }
+    refined, audit = refine_caption(base, [], 1000, 1000, "design", 0.55, profile)
+    elements = caption_elements(refined)
+    assert json.dumps(elements[0], sort_keys=True) == before
+    assert elements[1]["type"] == "text"
+    assert elements[1]["text"] == "GENERIC TITLE"
+    assert audit["caption_title_recoveries"][0]["status"] == "recovered"
+
+
 def test_craft_title_eligibility_is_relative_and_does_not_use_expected_words():
     large = _ocr_candidate("ANY GENERIC TITLE", 1600, (200, 300, 900, 180), 0.95)
     small = _ocr_candidate("IDENTITY", 1600, (200, 300, 900, 60), 0.95)
     assert is_large_title(large, 3200, 2400)[0] is True
     assert is_large_title(small, 3200, 2400)[0] is False
+
+
+def test_craft_title_threshold_includes_coherent_medium_large_headline():
+    item = _ocr_candidate("GENERIC HEADLINE", 1600, (400, 300, 700, 121), 0.95)
+    assert is_large_title(item, 3200, 2400)[0] is True
 
 
 def test_craft_title_accepts_complete_aligned_model_proposal():
@@ -463,6 +542,58 @@ def test_ocr_line_preserves_outward_craft_quantization():
         "parts": [{"geometry": {"status": "craft-title-refined"}}],
     }
     assert line_box_to_yxyx(line, 3200, 2400) == outward_pixel_box_to_yxyx(box, 3200, 2400)
+
+
+def test_craft_merges_same_baseline_fragments_as_geometry_only():
+    items = [
+        _ocr_candidate("YOUR", 1600, (250, 530, 1320, 493), 0.99),
+        _ocr_candidate("_OW", 1600, (1974, 541, 988, 462), 0.81),
+    ]
+    craft = [{
+        "craft_id": "craft-title",
+        "confidence": 0.98,
+        "bbox_px": {"x": 313.0, "y": 599.0, "width": 2555.0, "height": 370.0},
+        "polygon": [[313, 599], [2868, 599], [2868, 969], [313, 969]],
+    }]
+    merged, decisions = merge_same_line_title_fragments(items, craft, 3200, 2400)
+    assert len(merged) == 1
+    assert merged[0]["geometry"]["geometry_only"] is True
+    assert merged[0]["bbox_px"] == craft[0]["bbox_px"]
+    assert decisions[0]["status"] == "refined"
+
+
+def test_craft_does_not_merge_distinct_vertical_title_lines():
+    items = [
+        _ocr_candidate("ORGANIC", 1600, (962, 505, 1192, 367), 0.99),
+        _ocr_candidate("FOOD", 1600, (958, 740, 728, 328), 0.99),
+    ]
+    craft = [{
+        "craft_id": "craft-multiline",
+        "confidence": 0.98,
+        "bbox_px": {"x": 997.0, "y": 547.0, "width": 1003.0, "height": 480.0},
+        "polygon": [[997, 547], [2000, 547], [2000, 1027], [997, 1027]],
+    }]
+    merged, _decisions = merge_same_line_title_fragments(items, craft, 3200, 2400)
+    assert len(merged) == 2
+
+
+def test_ocr_geometry_only_title_preserves_existing_caption_text():
+    caption = {
+        "compositional_deconstruction": {
+            "elements": [{"type": "text", "text": "YOUR FLOW", "bbox": [220, 70, 430, 930], "element_id": "title"}]
+        }
+    }
+    detections = [{
+        "text": "YOUR _OW",
+        "score": 0.81,
+        "bbox_px": {"x": 313.0, "y": 599.0, "width": 2555.0, "height": 370.0},
+        "geometry": {"status": "craft-title-refined", "geometry_only": True},
+    }]
+    refined, audit = refine_caption(caption, detections, 3200, 2400, "design", 0.55)
+    element = refined["compositional_deconstruction"]["elements"][0]
+    assert element["text"] == "YOUR FLOW"
+    assert audit["updates"][0]["geometry_only"] is True
+    assert not audit["additions"]
 
 
 def np_array(value):

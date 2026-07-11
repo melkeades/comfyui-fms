@@ -33,7 +33,10 @@ MODEL_FILES = {
         "eef444829dbbe18d7fea59a3f6eb75647518d2b3a9568d27c92e42940204894b",
     ),
 }
-DESIGN_SCALES = (1600, 3200)
+# A deliberately coarse pass is needed for display typography whose glyphs are
+# too large for the detector at ordinary document scales.  The fine passes
+# continue to own navigation/body copy.
+DESIGN_SCALES = (640, 1600, 3200)
 RECOGNITION_UNCLIP_RATIO = 1.40
 _VERIFIED = False
 
@@ -150,8 +153,8 @@ def merge_multiscale_detections(candidates: list[dict[str, Any]]) -> tuple[list[
         winner = max(
             cluster,
             key=lambda item: (
-                len(_clean_text(item["text"])),
-                round(float(item.get("score") or 0.0), 4),
+                round(float(item.get("score") or 0.0), 4)
+                + 0.07 * len(_clean_text(item["text"])),
                 item["bbox_px"]["width"] * item["bbox_px"]["height"],
             ),
         )
@@ -190,6 +193,74 @@ def merge_multiscale_detections(candidates: list[dict[str, Any]]) -> tuple[list[
             )
             continue
         keep.append(candidate)
+
+    # Multiscale detection can return both a complete line and the individual
+    # words inside it (for example, "Shop Smart" plus "Shop" and "Smart").
+    # It can also return a low-confidence coarse transcription over the exact
+    # same pixels as a high-confidence fine transcription.  Resolve both using
+    # spatial/text evidence; this is not a blanket box contraction or a
+    # fixture-specific word list.
+    rejected: set[int] = set()
+    for left_index, left in enumerate(keep):
+        if left_index in rejected:
+            continue
+        for right_index in range(left_index + 1, len(keep)):
+            if right_index in rejected:
+                continue
+            right = keep[right_index]
+            metrics = _overlap(left["bbox_px"], right["bbox_px"])
+            if metrics["vertical_overlap"] < 0.60:
+                continue
+            left_text, right_text = _clean_text(left["text"]), _clean_text(right["text"])
+            left_inside = metrics["a_coverage"] >= 0.72
+            right_inside = metrics["b_coverage"] >= 0.72
+            nested_text = (
+                left_text != right_text
+                and ((left_text in right_text and left_inside) or (right_text in left_text and right_inside))
+            )
+            same_region = (
+                metrics["iou"] >= 0.55
+                or (metrics["a_coverage"] >= 0.75 and metrics["b_coverage"] >= 0.75)
+                or (
+                    max(metrics["a_coverage"], metrics["b_coverage"]) >= 0.90
+                    and min(metrics["a_coverage"], metrics["b_coverage"]) >= 0.45
+                )
+            )
+            if nested_text:
+                loser_index = left_index if len(left_text) < len(right_text) else right_index
+                winner = right if loser_index == left_index else left
+                loser = keep[loser_index]
+                rejected.add(loser_index)
+                decisions.append(
+                    {
+                        "status": "rejected-contained-line-fragment",
+                        "text": loser["text"],
+                        "bbox_px": loser["bbox_px"],
+                        "container_text": winner["text"],
+                    }
+                )
+                if loser_index == left_index:
+                    break
+            elif same_region:
+                left_rank = (round(float(left.get("score") or 0.0), 4), int(left.get("scale") or 0))
+                right_rank = (round(float(right.get("score") or 0.0), 4), int(right.get("scale") or 0))
+                loser_index = right_index if left_rank >= right_rank else left_index
+                winner = left if loser_index == right_index else right
+                loser = keep[loser_index]
+                rejected.add(loser_index)
+                decisions.append(
+                    {
+                        "status": "rejected-overlapping-alternative",
+                        "text": loser["text"],
+                        "score": loser.get("score"),
+                        "bbox_px": loser["bbox_px"],
+                        "selected_text": winner["text"],
+                        "selected_score": winner.get("score"),
+                    }
+                )
+                if loser_index == left_index:
+                    break
+    keep = [item for index, item in enumerate(keep) if index not in rejected]
     keep.sort(key=lambda item: (item["bbox_px"]["y"], item["bbox_px"]["x"]))
     return keep, decisions
 

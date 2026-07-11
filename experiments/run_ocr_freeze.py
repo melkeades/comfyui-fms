@@ -107,7 +107,7 @@ def main() -> int:
             profile_audit = {"model": "PP-OCRv5-mobile", "rapidocr_version": "3.9.1", "scales": [2000]}
         refined, audit = refine_caption(
             record.get("caption") or {}, detections, pil.width, pil.height,
-            str(record.get("route") or "photo"), float(args.min_confidence),
+            str(record.get("route") or "photo"), float(args.min_confidence), profile_audit,
         )
         after_objects = [item for item in caption_elements(refined) if item.get("type") == "obj"]
         objects_unchanged = objects_unchanged and before_objects == after_objects

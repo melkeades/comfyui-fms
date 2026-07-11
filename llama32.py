@@ -57,6 +57,38 @@ NO_MODEL = "(no Qwen3-VL GGUF model found)"
 NO_MMPROJ = "(no Qwen3-VL mmproj GGUF found)"
 READY_TIMEOUT = int(os.environ.get("FMS_LLAMA_READY_TIMEOUT", "900"))
 REQUEST_TIMEOUT = int(os.environ.get("FMS_LLAMA_REQUEST_TIMEOUT", "3600"))
+DESIGN_STRUCTURE_LABELS = {
+    "button", "toggle", "input", "card", "panel", "section", "image",
+    "media_frame", "device_frame", "screen", "logo", "icon", "badge",
+    "chip", "avatar", "navigation", "toolbar",
+}
+
+
+def enforce_design_structure_policy(caption: Any, limit: int = 64) -> tuple[Any, dict[str, Any]]:
+    """Keep unique controlled-label design grounding records only."""
+    elements = caption_elements(caption)
+    kept: list[dict[str, Any]] = []
+    dropped: list[dict[str, Any]] = []
+    seen: set[tuple[str, tuple[int, ...]]] = set()
+    for index, element in enumerate(elements):
+        label = str(element.get("desc") or "").strip().casefold()
+        bbox = tuple(element.get("bbox") or [])
+        reason = ""
+        if label not in DESIGN_STRUCTURE_LABELS:
+            reason = "label outside controlled design vocabulary"
+        elif len(bbox) != 4:
+            reason = "missing or invalid bbox"
+        elif (label, bbox) in seen:
+            reason = "exact duplicate label and bbox"
+        elif len(kept) >= int(limit):
+            reason = "design component safety limit reached"
+        if reason:
+            dropped.append({"index": index, "label": label, "bbox": list(bbox), "reason": reason})
+            continue
+        seen.add((label, bbox))
+        kept.append(element)
+    elements[:] = kept
+    return caption, {"kept": len(kept), "dropped": dropped, "limit": int(limit)}
 
 
 def _gguf_files() -> list[Path]:
@@ -353,7 +385,7 @@ class FMSQwen32BLlamaSecondPass:
                 "mtmd_batch_max_tokens": ("INT", {"default": 8192, "min": 0, "max": 131072, "step": 256}),
                 "max_tokens": ("INT", {"default": 3072, "min": 64, "max": 16384, "step": 64}),
                 "temperature": ("FLOAT", {"default": 0.0, "min": 0.0, "max": 2.0, "step": 0.05}),
-                "repetition_penalty": ("FLOAT", {"default": 1.1, "min": 0.5, "max": 2.0, "step": 0.05}),
+                "repetition_penalty": ("FLOAT", {"default": 1.0, "min": 0.5, "max": 2.0, "step": 0.05}),
                 "seed": ("INT", {"default": 1, "min": 0, "max": 2**32 - 1}),
                 "output_dir": ("STRING", {"default": "_artifacts/vl_pipeline"}),
             },
@@ -394,6 +426,9 @@ class FMSQwen32BLlamaSecondPass:
                 parsed_raw, salvaged = parse_model_json(raw)
                 caption = normalize_caption(parsed_raw, raw_bbox_order="xyxy") if parsed_raw is not None else None
                 parse_ok = isinstance(caption, dict)
+                design_policy = None
+                if parse_ok and family == "design":
+                    caption, design_policy = enforce_design_structure_policy(caption)
                 if isinstance(caption, dict):
                     for element_index, element in enumerate(caption_elements(caption)):
                         element["element_id"] = f"p2-{index:04d}-{element_index:03d}"
@@ -408,7 +443,7 @@ class FMSQwen32BLlamaSecondPass:
                     "image_height": pil.height,
                     "route": first.get("route", "photo"),
                     "caption": caption,
-                    "audit": {"parse_ok": parse_ok, "parse_salvaged": salvaged, "prompt_family": family, "first_pass_context": context, "normalization": {"raw_bbox_order": "xyxy", "canonical_bbox_order": "yxyx"}},
+                    "audit": {"parse_ok": parse_ok, "parse_salvaged": salvaged, "prompt_family": family, "first_pass_context": context, "design_structure_policy": design_policy, "normalization": {"raw_bbox_order": "xyxy", "canonical_bbox_order": "yxyx"}},
                     "runtime": dict(server.last_stats),
                 }
                 records.append(record)

@@ -37,6 +37,13 @@ vision budget. Seed 1, greedy sampling, the canonical generic prompt, and the
 3072-token output limit are the defaults. No inventory audit or additional
 grounding pass is used.
 
+The second pass is route-specific. Photo records use a missing-detail spatial
+inventory. Design records use controlled grounding labels for visible
+non-text structure: buttons, cards, panels, bounded sections, images, device
+frames, logos, icons, toggles, badges, and navigation. A visible container can
+be added even when its child content is already grounded; free-floating text
+remains the OCR stage's responsibility.
+
 The Ultralytics node runs only for photo-route records. Existing Qwen elements
 are immutable: detections at confidence 0.60 or greater may add a generic
 `person` anchor only when they are spatially unmatched. Scores from 0.45 to 0.60
@@ -56,7 +63,7 @@ only; saved artifacts and test manifests are never read by product nodes.
 
 RapidOCR runs for every route and is pinned to `3.9.1` in the repo-local
 `_deps/rapidocr391` runtime. Designs use the local PP-OCRv6 medium detector and
-English recognizer at maximum-side scales 1600 and 3200 with the model's normal
+English recognizer at maximum-side scales 640, 1600, and 3200 with the model's normal
 `unclip=1.4` recognition geometry. Large, high-confidence design title lines
 are then eligible for one CRAFT full-page geometry pass. CRAFT consumes only
 image pixels and contributes character-region/affinity boxes; it never changes
@@ -66,6 +73,13 @@ retain the PP-OCRv5 mobile profile. All weights are local and hash verified,
 with no inference-time downloads. Confidence filtering, line grouping,
 replacement, and new-text insertion remain route-independent; OCR can never
 change object elements.
+
+When one CRAFT component spans multiple same-baseline large OCR fragments, the
+fragments may be consolidated into a geometry-only title proposal. OCR then
+corrects the existing caption box while preserving its incoming text;
+incomplete fragments can neither replace that text nor become new elements.
+Components spanning distinct vertical title lines remain conservative
+rejections and retain their PP-OCRv6 boxes.
 
 The SAM stage batches all eligible canonical boxes for one image as visual box
 prompts. It does not use exhaustive text-concept discovery for bbox correction.

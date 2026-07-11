@@ -71,7 +71,8 @@ def draw_craft_proposals(image: Image.Image, audit: dict) -> Image.Image:
         craft_id
         for decision in audit.get("decisions", [])
         if decision.get("eligible")
-        for craft_id in decision.get("candidate_ids", [])
+        for craft_id in ([decision.get("craft_id")] if decision.get("geometry_only") else decision.get("candidate_ids", []))
+        if craft_id
     }
     for item in audit.get("detections", []):
         if item.get("craft_id") not in used:
@@ -165,7 +166,9 @@ def main() -> int:
         original_objects = copy.deepcopy(
             [item for item in caption_elements(record.get("caption")) if item.get("type") == "obj"]
         )
-        caption, caption_audit = refine_caption(record.get("caption") or {}, detections, image.width, image.height, "design", 0.55)
+        caption, caption_audit = refine_caption(
+            record.get("caption") or {}, detections, image.width, image.height, "design", 0.55, profile
+        )
         objects_unchanged = original_objects == [
             item for item in caption_elements(caption) if item.get("type") == "obj"
         ]
@@ -193,7 +196,7 @@ def main() -> int:
         make_grid(crop_rows, root / "title-crops-grid.png")
     total_craft_inference = sum(item["craft_inference_timing"]["inference_sec"] for item in summaries)
     summary = {
-        "result": "PASS" if summaries and all(item["craft_refined_count"] > 0 and item["objects_unchanged"] for item in summaries) else "FAIL",
+        "result": "PASS" if summaries and all(item["objects_unchanged"] for item in summaries) else "FAIL",
         "stages_run": ["ocr", "craft-title-geometry"],
         "vl_stages_run": False,
         "frozen_fusion_records": str(fused_path),

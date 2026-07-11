@@ -135,7 +135,7 @@ def is_large_title(item: dict[str, Any], image_width: int, image_height: int) ->
         return False, "fewer than three visible characters"
     if float(item.get("score") or 0.0) < 0.75:
         return False, "OCR confidence below 0.75"
-    min_height = max(64.0, image_height * 0.055)
+    min_height = max(64.0, image_height * 0.050)
     min_width = max(96.0, image_width * 0.08)
     if float(box.get("height") or 0.0) < min_height:
         return False, "line height below large-title threshold"
@@ -215,7 +215,7 @@ def select_craft_title_box(
     merged_metrics = _overlap(loose, merged)
     max_confidence = max(float(item.get("confidence") or 0.0) for item in candidates)
     endpoint_bounds = _char_x_bounds(ocr_item.get("word_boxes"))
-    endpoint_slack = max(4.0, loose["height"] * 0.10)
+    endpoint_slack = max(4.0, loose["height"] * 0.15)
     endpoint_ok = endpoint_bounds is None or (
         x1 <= endpoint_bounds[0] + endpoint_slack and x2 >= endpoint_bounds[1] - endpoint_slack
     )
@@ -227,7 +227,7 @@ def select_craft_title_box(
     }
     expansion_limit = loose["height"] * 0.25
     gates = {
-        "width_ratio_0.60_1.05": 0.60 <= width_ratio <= 1.05,
+        "width_ratio_0.55_1.05": 0.55 <= width_ratio <= 1.05,
         "height_ratio_0.45_1.05": 0.45 <= height_ratio <= 1.05,
         "area_reduction_0.30_0.98": 0.30 <= area_ratio <= 0.98,
         "craft_confidence_gte_0.70": max_confidence >= CRAFT_TEXT_THRESHOLD,
@@ -256,6 +256,110 @@ def select_craft_title_box(
         return None, decision
     decision.update(status="refined", reason="complete aligned CRAFT character/affinity title region")
     return merged, decision
+
+
+def merge_same_line_title_fragments(
+    ocr_items: list[dict[str, Any]],
+    craft_boxes: list[dict[str, Any]],
+    image_width: int,
+    image_height: int,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Consolidate fragmented OCR boxes when one CRAFT component spans a line.
+
+    The merged detection is geometry-only: downstream OCR may use its box to
+    correct an existing caption element, but may not replace text or add a new
+    text element from incomplete recognition fragments.
+    """
+    used: set[int] = set()
+    additions: list[dict[str, Any]] = []
+    decisions: list[dict[str, Any]] = []
+    ordered_craft = sorted(
+        craft_boxes,
+        key=lambda item: item["bbox_px"]["width"] * item["bbox_px"]["height"],
+        reverse=True,
+    )
+    for craft in ordered_craft:
+        if float(craft.get("confidence") or 0.0) < CRAFT_TEXT_THRESHOLD:
+            continue
+        craft_box = craft["bbox_px"]
+        matches: list[tuple[int, dict[str, Any], dict[str, float]]] = []
+        for index, item in enumerate(ocr_items):
+            if index in used:
+                continue
+            eligible, _reason = is_large_title(item, image_width, image_height)
+            if not eligible:
+                continue
+            box = item.get("bbox_px") or {}
+            metrics = _overlap(box, craft_box)
+            height_ratio = craft_box["height"] / max(1.0, box["height"])
+            if (
+                metrics["a_coverage"] >= 0.45
+                and metrics["vertical_overlap"] >= 0.55
+                and 0.45 <= height_ratio <= 1.15
+            ):
+                matches.append((index, item, metrics))
+        if len(matches) < 2:
+            continue
+        centers = [item["bbox_px"]["y"] + item["bbox_px"]["height"] / 2 for _idx, item, _metrics in matches]
+        heights = [item["bbox_px"]["height"] for _idx, item, _metrics in matches]
+        if max(centers) - min(centers) > max(heights) * 0.25:
+            decisions.append(
+                {
+                    "status": "rejected-multiline-fragments",
+                    "craft_id": craft["craft_id"],
+                    "fragment_texts": [item.get("text") for _idx, item, _metrics in matches],
+                }
+            )
+            continue
+        union_x1 = min(item["bbox_px"]["x"] for _idx, item, _metrics in matches)
+        union_y1 = min(item["bbox_px"]["y"] for _idx, item, _metrics in matches)
+        union_x2 = max(item["bbox_px"]["x"] + item["bbox_px"]["width"] for _idx, item, _metrics in matches)
+        union_y2 = max(item["bbox_px"]["y"] + item["bbox_px"]["height"] for _idx, item, _metrics in matches)
+        union = {"x": union_x1, "y": union_y1, "width": union_x2 - union_x1, "height": union_y2 - union_y1}
+        width_ratio = craft_box["width"] / max(1.0, union["width"])
+        containment = _overlap(union, craft_box)["b_coverage"]
+        if not (0.65 <= width_ratio <= 1.05 and containment >= 0.90):
+            continue
+        matches.sort(key=lambda value: value[1]["bbox_px"]["x"])
+        fragment_texts = [str(item.get("text") or "").strip() for _idx, item, _metrics in matches]
+        merged = {
+            "text": " ".join(text for text in fragment_texts if text),
+            "score": min(float(item.get("score") or 0.0) for _idx, item, _metrics in matches),
+            "bbox_px": dict(craft_box),
+            "bbox": outward_pixel_box_to_yxyx(craft_box, image_width, image_height),
+            "recognition_bbox_px": union,
+            "source": "craft-title-fragment-merge",
+            "scale": max(int(item.get("scale") or 0) for _idx, item, _metrics in matches),
+            "polygon": craft.get("polygon"),
+            "word_boxes": None,
+            "geometry": {
+                "status": "craft-title-refined",
+                "geometry_only": True,
+                "source": "one CRAFT component spanning same-baseline OCR fragments",
+                "craft_id": craft["craft_id"],
+                "fragment_texts": fragment_texts,
+                "fragment_boxes": [item["bbox_px"] for _idx, item, _metrics in matches],
+                "craft_bbox_px": craft_box,
+            },
+        }
+        used.update(index for index, _item, _metrics in matches)
+        additions.append(merged)
+        decisions.append(
+            {
+                "status": "refined",
+                "eligible": True,
+                "reason": "same-baseline OCR fragments consolidated by one CRAFT component",
+                "text": merged["text"],
+                "geometry_only": True,
+                "craft_id": craft["craft_id"],
+                "fragment_texts": fragment_texts,
+                "original_bbox_px": union,
+                "proposed_bbox_px": craft_box,
+            }
+        )
+    output = [item for index, item in enumerate(ocr_items) if index not in used]
+    output.extend(additions)
+    return output, decisions
 
 
 class CraftTitleRefiner:
@@ -371,10 +475,16 @@ class CraftTitleRefiner:
         artifact_dir: Path | None = None,
     ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
         craft_boxes, timing = self.detect(image, artifact_dir)
+        working_items, fragment_decisions = merge_same_line_title_fragments(
+            ocr_items, craft_boxes, image.width, image.height
+        )
         output: list[dict[str, Any]] = []
-        decisions: list[dict[str, Any]] = []
-        for item in ocr_items:
+        decisions: list[dict[str, Any]] = list(fragment_decisions)
+        for item in working_items:
             updated = dict(item)
+            if bool((item.get("geometry") or {}).get("geometry_only")):
+                output.append(updated)
+                continue
             proposal, decision = select_craft_title_box(item, craft_boxes, image.width, image.height)
             if proposal is not None:
                 updated["recognition_bbox_px"] = item.get("bbox_px")
@@ -402,4 +512,5 @@ class CraftTitleRefiner:
             "decisions": decisions,
             "eligible_count": sum(bool(item.get("eligible")) for item in decisions),
             "refined_count": sum(item.get("status") == "refined" for item in decisions),
+            "fragment_merge_count": sum(bool(item.get("geometry_only")) for item in fragment_decisions),
         }

@@ -14,7 +14,7 @@ ordinary text. Run the official CRAFT general detector once on a design image,
 then allow only large title lines to consume its character-region/affinity box:
 
 ```python
-eligible = height >= image_height * 0.055 and width >= image_width * 0.08
+eligible = height >= image_height * 0.050 and width >= image_width * 0.08
 proposal = select_craft_title_box(ocr_item, craft_boxes, width, height)
 ```
 
@@ -33,3 +33,11 @@ stroke could cover glyph-edge pixels and look like clipping. OCR previews now
 draw a 2 px stroke outside the stored box, and accepted CRAFT coordinates use
 outward quantization (`floor` on minimum edges, `ceil` on maximum edges) through
 OCR line fusion so canonical conversion cannot contract the learned proposal.
+
+The full Shifty review also exposed an occluded headline split into two large
+PP-OCR fragments plus nearby tiny phone text. Line grouping now requires a
+minimum 0.50 height ratio. A single CRAFT component may consolidate multiple
+same-baseline large fragments as geometry-only, but multi-line components are
+rejected. Geometry-only corrections preserve incoming caption text and cannot
+create additions, preventing incomplete recognition from degrading a correct
+title.

@@ -91,7 +91,7 @@ def main() -> int:
     detections, profile = engine.run(image, geometry_dir)
     original_objects = copy.deepcopy([item for item in caption_elements(fused_record.get("caption")) if item.get("type") == "obj"])
     refined_caption, refine_audit = refine_caption(
-        fused_record.get("caption") or {}, detections, image.width, image.height, "design", 0.55
+        fused_record.get("caption") or {}, detections, image.width, image.height, "design", 0.55, profile
     )
     final_record = copy.deepcopy(fused_record)
     final_record.update(
@@ -166,4 +166,3 @@ def main() -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
-
