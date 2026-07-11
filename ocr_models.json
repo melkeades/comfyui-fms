@@ -1,0 +1,31 @@
+{
+  "runtime": {
+    "package": "rapidocr",
+    "version": "3.9.1",
+    "local_path": "_deps/rapidocr391"
+  },
+  "design": {
+    "profile": "PP-OCRv6-medium",
+    "backend": "onnxruntime",
+    "scales": [1600, 3200],
+    "detector": {
+      "path": "_deps/ocr/ppocrv6-medium/PP-OCRv6_det_medium.onnx",
+      "sha256": "92078b7355007ccfffcd4c8cd441a3afd4538904d06881b29a155e1e679907c2"
+    },
+    "recognizer": {
+      "path": "_deps/ocr/ppocrv6-medium/PP-OCRv6_rec_medium.onnx",
+      "sha256": "eef444829dbbe18d7fea59a3f6eb75647518d2b3a9568d27c92e42940204894b"
+    },
+    "large_title_geometry": {
+      "model": "CRAFT general (craft_mlt_25k)",
+      "source": "https://github.com/clovaai/CRAFT-pytorch",
+      "source_commit": "e332dd8b718e291f51b66ff8f9ef2c98ee4474c8",
+      "source_path": "_deps/craft-official",
+      "weight_path": "_deps/craft-official/weights/craft_mlt_25k.pth",
+      "sha256": "4a5efbfb48b4081100544e75e1e2b57f8de3d84f213004b14b85fd4b3748db17",
+      "canvas_size": 1920,
+      "applies_to": "large design title lines only"
+    }
+  },
+  "downloads_during_inference": false
+}

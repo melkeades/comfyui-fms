@@ -5,6 +5,7 @@ from pathlib import Path
 
 import torch
 
+import ocr
 from nodes import NODE_CLASS_MAPPINGS
 from fusion import FMSCaptionFusion
 from llama32 import FMSQwen32BLlamaSecondPass
@@ -179,6 +180,55 @@ def test_supplemented_records_flow_through_second_pass_and_fusion():
     elements = json.loads(fusion_json)["items"][0]["caption"]["compositional_deconstruction"]["elements"]
     assert next(item for item in elements if item["element_id"] == "u1-0000-000")["source_stage"] == "ultralytics_person"
     assert any(item.get("desc") == "microphone" for item in elements)
+
+
+def test_design_ocr_node_uses_v6_profile_and_preserves_objects(monkeypatch):
+    class FakeDesignEngine:
+        def run(self, _image, artifact_dir):
+            artifact_dir.mkdir(parents=True, exist_ok=True)
+            (artifact_dir / "accepted-text-mask.png").write_bytes(b"mask")
+            return [
+                {
+                    "text": "IDENTITY",
+                    "score": 0.99,
+                    "bbox_px": {"x": 10.0, "y": 10.0, "width": 70.0, "height": 20.0},
+                    "bbox": [100, 100, 300, 800],
+                    "source": "ppocrv6-medium-multiscale",
+                    "scale": 1600,
+                    "geometry": {"status": "refined", "foreground_coverage": 1.0},
+                }
+            ], {"model": "PP-OCRv6-medium", "rapidocr_version": "3.9.1", "scales": [1600, 3200]}
+
+    monkeypatch.setattr(ocr, "resolve_provider", lambda *_args: "CPUExecutionProvider")
+    ocr._ENGINE_CACHE.clear()
+    ocr._ENGINE_CACHE[("design", "CPUExecutionProvider", 0)] = FakeDesignEngine()
+    original_object = {"type": "obj", "bbox": [0, 0, 1000, 1000], "desc": "poster", "element_id": "obj-1"}
+    payload = {
+        "schema_version": "fms-caption-v1",
+        "items": [{
+            "index": 0,
+            "route": "design",
+            "caption": {
+                "high_level_description": "poster",
+                "style_description": {"medium": "graphic_design"},
+                "compositional_deconstruction": {"background": "black", "elements": [original_object]},
+            },
+        }],
+    }
+    records_json, audit_json, preview, output_dir = FMSRapidOCRRefine().run(
+        torch.zeros(1, 100, 100, 3), json.dumps(payload), "onnx-cpu", "CUDAExecutionProvider", 0, 0.55,
+        "_artifacts/tests", "design-ocr-v6-contract",
+    )
+    record = json.loads(records_json)["items"][0]
+    elements = record["caption"]["compositional_deconstruction"]["elements"]
+    audit = json.loads(audit_json)["items"][0]
+    assert elements[0] == original_object
+    assert elements[1]["text"] == "IDENTITY" and elements[1]["source_stage"] == "ocr"
+    assert audit["profile"]["model"] == "PP-OCRv6-medium"
+    assert audit["profile"]["scales"] == [1600, 3200]
+    assert preview.shape == (1, 100, 100, 3)
+    assert Path(output_dir, "0000", "record.json").is_file()
+    ocr._ENGINE_CACHE.clear()
 
 
 def test_sam_node_keeps_wiring_and_uses_visual_box_prompts():

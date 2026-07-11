@@ -16,7 +16,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from ocr import extract_detections, rapidocr_params, refine_caption, resolve_provider  # noqa: E402
+from ocr import extract_detections, refine_caption, resolve_provider  # noqa: E402
 from preview import render  # noqa: E402
 from records import artifact_dir, caption_elements, pil_to_tensor, tensor_to_pil, write_json  # noqa: E402
 
@@ -87,13 +87,10 @@ def main() -> int:
     root = artifact_dir(args.output_dir, args.run_name)
     ocr_dir = root / "04-ocr"
     provider = resolve_provider("auto", "CUDAExecutionProvider")
-    from rapidocr import RapidOCR
+    from design_ocr import DesignOCREngine, create_photo_engine
 
-    params = rapidocr_params(provider, 0) if provider and provider != "CPUExecutionProvider" else None
-    try:
-        engine = RapidOCR(params=params) if params else RapidOCR()
-    except ValueError:
-        provider, engine = "CPUExecutionProvider", RapidOCR()
+    design_engine = DesignOCREngine(provider or "CPUExecutionProvider", 0)
+    photo_engine = create_photo_engine(provider or "CPUExecutionProvider", 0)
 
     output_records, audits, previews = [], [], []
     objects_unchanged = True
@@ -102,7 +99,12 @@ def main() -> int:
         pil = Image.open(source).convert("RGB")
         tensor = pil_to_tensor(pil)
         before_objects = copy.deepcopy([item for item in caption_elements(record.get("caption")) if item.get("type") == "obj"])
-        detections = extract_detections(engine(str(source)), pil.width, pil.height)
+        profile_audit = {}
+        if str(record.get("route") or "photo").casefold() == "design":
+            detections, profile_audit = design_engine.run(pil, ocr_dir / f"{index:04d}-{source.stem}" / "geometry")
+        else:
+            detections = extract_detections(photo_engine(str(source)), pil.width, pil.height)
+            profile_audit = {"model": "PP-OCRv5-mobile", "rapidocr_version": "3.9.1", "scales": [2000]}
         refined, audit = refine_caption(
             record.get("caption") or {}, detections, pil.width, pil.height,
             str(record.get("route") or "photo"), float(args.min_confidence),
@@ -112,7 +114,7 @@ def main() -> int:
         record.update(
             stage="ocr",
             caption=refined,
-            ocr={"provider": provider, "detections": detections, **audit},
+            ocr={"provider": provider, "profile": profile_audit, "detections": detections, **audit},
             frozen_source_fusion_run=str(fused_run),
         )
         output_records.append(record)

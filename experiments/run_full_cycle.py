@@ -23,7 +23,7 @@ for path in (REPO_ROOT, COMFY_ROOT):
 
 from fusion import fuse_records  # noqa: E402
 from llama32 import LlamaServer, _release_comfy_models, compact_first_record  # noqa: E402
-from ocr import extract_detections, rapidocr_params, refine_caption, resolve_provider  # noqa: E402
+from ocr import extract_detections, refine_caption, resolve_provider  # noqa: E402
 from preview import render  # noqa: E402
 from prompts import DEFAULT_ADDITIONAL_INSTRUCTIONS, second_prompt  # noqa: E402
 from qwen32_first import infer_first_pass_image  # noqa: E402
@@ -286,14 +286,21 @@ def main() -> int:
     grid(fused_previews, labels, root / "03-fused-grid.png")
 
     provider = resolve_provider("auto", "CUDAExecutionProvider")
-    from rapidocr import RapidOCR
-    engine = RapidOCR(params=rapidocr_params(provider, 0)) if provider and provider != "CPUExecutionProvider" else RapidOCR()
+    from design_ocr import DesignOCREngine, create_photo_engine
+    design_engine = DesignOCREngine(provider or "CPUExecutionProvider", 0)
+    photo_engine = create_photo_engine(provider or "CPUExecutionProvider", 0)
     ocr_records, ocr_previews = [], []
     for index, (record_source, (pil, tensor), source) in enumerate(zip(fused_records, source_images, paths)):
         record = copy.deepcopy(record_source)
-        detections = extract_detections(engine(str(source)), pil.width, pil.height)
+        profile_audit = {}
+        if str(record.get("route") or "photo").casefold() == "design":
+            geometry_dir = root / "04-ocr" / f"{index:04d}-{source.stem}" / "geometry"
+            detections, profile_audit = design_engine.run(pil, geometry_dir)
+        else:
+            detections = extract_detections(photo_engine(str(source)), pil.width, pil.height)
+            profile_audit = {"model": "PP-OCRv5-mobile", "rapidocr_version": "3.9.1", "scales": [2000]}
         refined, audit = refine_caption(record["caption"], detections, pil.width, pil.height, record["route"], 0.55)
-        record.update(stage="ocr", caption=refined, ocr={"provider": provider, "detections": detections, **audit})
+        record.update(stage="ocr", caption=refined, ocr={"provider": provider, "profile": profile_audit, "detections": detections, **audit})
         ocr_records.append(record)
         ocr_preview = render(tensor, refined, "ocr")
         ocr_previews.append(ocr_preview)

@@ -1,2 +1,2 @@
-rapidocr>=3.6
+rapidocr==3.9.1
 onnxruntime>=1.22

@@ -6,11 +6,14 @@ from types import SimpleNamespace
 
 import torch
 from PIL import Image
+import numpy as np
 
 import llama32
+from craft_title import is_large_title, outward_pixel_box_to_yxyx, select_craft_title_box
+from design_ocr import merge_multiscale_detections
 from fusion import element_category, fuse_records
 from llama32 import LlamaServer
-from ocr import extract_detections, refine_caption
+from ocr import extract_detections, line_box_to_yxyx, refine_caption
 from prompts import DEFAULT_ADDITIONAL_INSTRUCTIONS, first_prompt, second_prompt, second_prompt_family
 from records import (
     box_overlap,
@@ -377,6 +380,89 @@ def test_rapidocr_new_text_gate_is_route_independent():
     assert [item.get("text") for item in caption_elements(design)] == ["VISIBLE"]
     assert photo_audit["new_text_threshold"] == design_audit["new_text_threshold"] == 0.72
     assert photo_audit["route_independent"] is True
+
+
+def _ocr_candidate(text, scale, box, score=0.9):
+    return {
+        "text": text,
+        "scale": scale,
+        "score": score,
+        "bbox_px": {"x": box[0], "y": box[1], "width": box[2], "height": box[3]},
+    }
+
+
+def test_ppocrv6_multiscale_mapping_and_duplicate_merge_prefers_complete_text():
+    candidates = [
+        _ocr_candidate("DENTITY", 3200, (52, 20, 140, 40), 0.97),
+        _ocr_candidate("IDENTITY", 1600, (40, 19, 155, 42), 0.91),
+        _ocr_candidate("D", 3200, (55, 22, 18, 35), 0.99),
+    ]
+    merged, decisions = merge_multiscale_detections(candidates)
+    assert [item["text"] for item in merged] == ["IDENTITY"]
+    assert merged[0]["scale"] == 1600
+    assert any(item["candidate_count"] == 2 for item in decisions if item["status"] == "selected")
+    assert any(item["status"] == "rejected-contained-fragment" for item in decisions)
+
+
+def test_craft_title_eligibility_is_relative_and_does_not_use_expected_words():
+    large = _ocr_candidate("ANY GENERIC TITLE", 1600, (200, 300, 900, 180), 0.95)
+    small = _ocr_candidate("IDENTITY", 1600, (200, 300, 900, 60), 0.95)
+    assert is_large_title(large, 3200, 2400)[0] is True
+    assert is_large_title(small, 3200, 2400)[0] is False
+
+
+def test_craft_title_accepts_complete_aligned_model_proposal():
+    item = _ocr_candidate("ANY GENERIC TITLE", 1600, (200, 300, 1000, 240), 0.98)
+    craft = [{
+        "craft_id": "craft-0001",
+        "confidence": 0.96,
+        "bbox_px": {"x": 250.0, "y": 330.0, "width": 900.0, "height": 175.0},
+    }]
+    proposal, decision = select_craft_title_box(item, craft, 3200, 2400)
+    assert proposal == craft[0]["bbox_px"]
+    assert decision["status"] == "refined"
+    assert all(decision["gates"].values())
+
+
+def test_craft_title_rejects_proposal_that_clips_recognition_endpoint():
+    item = _ocr_candidate("ANY GENERIC TITLE", 1600, (200, 300, 1000, 240), 0.98)
+    item["word_boxes"] = [
+        ["ANY", 0.99, [[230, 330], [400, 330], [400, 500], [230, 500]]],
+        ["TITLE", 0.99, [[900, 330], [1170, 330], [1170, 500], [900, 500]]],
+    ]
+    craft = [{
+        "craft_id": "craft-0001",
+        "confidence": 0.96,
+        "bbox_px": {"x": 300.0, "y": 330.0, "width": 720.0, "height": 175.0},
+    }]
+    proposal, decision = select_craft_title_box(item, craft, 3200, 2400)
+    assert proposal is None
+    assert decision["status"] == "kept-original"
+    assert decision["gates"]["recognition_endpoints_covered"] is False
+
+
+def test_craft_canonical_quantization_never_contracts_model_box():
+    box = {"x": 2055.853, "y": 1484.245, "width": 895.249, "height": 277.781}
+    canonical = outward_pixel_box_to_yxyx(box, 3200, 2400)
+    restored = {
+        "x1": canonical[1] / 1000 * 3200,
+        "y1": canonical[0] / 1000 * 2400,
+        "x2": canonical[3] / 1000 * 3200,
+        "y2": canonical[2] / 1000 * 2400,
+    }
+    assert restored["x1"] <= box["x"]
+    assert restored["y1"] <= box["y"]
+    assert restored["x2"] >= box["x"] + box["width"]
+    assert restored["y2"] >= box["y"] + box["height"]
+
+
+def test_ocr_line_preserves_outward_craft_quantization():
+    box = {"x": 2055.853, "y": 1484.245, "width": 895.249, "height": 277.781}
+    line = {
+        "bbox_px": box,
+        "parts": [{"geometry": {"status": "craft-title-refined"}}],
+    }
+    assert line_box_to_yxyx(line, 3200, 2400) == outward_pixel_box_to_yxyx(box, 3200, 2400)
 
 
 def np_array(value):

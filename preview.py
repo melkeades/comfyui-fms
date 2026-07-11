@@ -49,7 +49,22 @@ def render(image: torch.Tensor, caption: Any, stage: str = "") -> torch.Tensor:
         x2, y2 = int(round(box["x"] + box["width"])), int(round(box["y"] + box["height"]))
         source = str(element.get("source_stage") or stage)
         color = COLORS.get("sam3" if element.get("sam_refined") else source, (80, 220, 100))
-        draw.rectangle((x1, y1, x2, y2), outline=color, width=max(2, min(pil.size) // 300))
+        if source == "ocr":
+            # CRAFT title boxes can be genuinely glyph-tight. Draw the OCR
+            # preview stroke just outside the stored box so visualization does
+            # not cover the outer pixels and create apparent clipping.
+            stroke = 2
+            display_pad = stroke
+            display_box = (
+                max(0, x1 - display_pad),
+                max(0, y1 - display_pad),
+                min(pil.width - 1, x2 + display_pad),
+                min(pil.height - 1, y2 + display_pad),
+            )
+        else:
+            stroke = max(2, min(pil.size) // 300)
+            display_box = (x1, y1, x2, y2)
+        draw.rectangle(display_box, outline=color, width=stroke)
         label = f"{index + 1:02d} {element_label(element)}"
         bounds = draw.textbbox((x1, y1), label, font=font)
         tw, th = bounds[2] - bounds[0], bounds[3] - bounds[1]

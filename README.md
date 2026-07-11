@@ -6,7 +6,8 @@ The `vl` implementation is a staged, image-only structured-caption pipeline:
 2. Photo-only additive Ultralytics person supplementation.
 3. A second Qwen3-VL 32B GGUF detail pass through `llama-server`.
 4. Deterministic fusion with the supplemented first pass as anchor owner.
-5. Route-independent RapidOCR text-only refinement.
+5. Route-independent OCR text refinement, with CRAFT geometry correction only
+   for large design-route title lines.
 6. SAM3.1 visual box-prompt segmentation with conservative mask-to-bbox
    correction for object and person anchors.
 
@@ -53,8 +54,17 @@ Raw model responses, normalized records, decisions, runtime information, and
 overlays are written only below `_artifacts/`. Product inference uses images
 only; saved artifacts and test manifests are never read by product nodes.
 
-RapidOCR runs for every route. Confidence filtering, line grouping, replacement,
-and new-text insertion use the same gates for photos and designs; OCR can never
+RapidOCR runs for every route and is pinned to `3.9.1` in the repo-local
+`_deps/rapidocr391` runtime. Designs use the local PP-OCRv6 medium detector and
+English recognizer at maximum-side scales 1600 and 3200 with the model's normal
+`unclip=1.4` recognition geometry. Large, high-confidence design title lines
+are then eligible for one CRAFT full-page geometry pass. CRAFT consumes only
+image pixels and contributes character-region/affinity boxes; it never changes
+recognized text or small/body-text boxes. Proposals must pass overlap, scale,
+confidence, recognition-endpoint, and bounded-edge-expansion gates. Photos
+retain the PP-OCRv5 mobile profile. All weights are local and hash verified,
+with no inference-time downloads. Confidence filtering, line grouping,
+replacement, and new-text insertion remain route-independent; OCR can never
 change object elements.
 
 The SAM stage batches all eligible canonical boxes for one image as visual box

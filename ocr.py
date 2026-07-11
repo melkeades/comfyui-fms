@@ -27,7 +27,7 @@ except ImportError:
     from records import artifact_dir, box_overlap, caption_elements, dumps, make_payload, payload_records, pixel_box_to_yxyx, tensor_to_pil, write_json
 
 
-_ENGINE_CACHE: dict[tuple[str, int], Any] = {}
+_ENGINE_CACHE: dict[tuple[str, str, int], Any] = {}
 
 
 def available_providers() -> list[str]:
@@ -53,18 +53,6 @@ def resolve_provider(mode: str, gpu_provider: str) -> str | None:
     if mode == "onnx-gpu":
         raise RuntimeError(f"RapidOCR provider {gpu_provider} unavailable; providers={providers}")
     return "CPUExecutionProvider" if "CPUExecutionProvider" in providers else None
-
-
-def rapidocr_params(provider: str, device_id: int) -> dict[str, Any]:
-    from rapidocr.utils.typings import LangRec, OCRVersion
-
-    return {
-        "Det.ocr_version": OCRVersion.PPOCRV5,
-        "Rec.ocr_version": OCRVersion.PPOCRV5,
-        "Rec.lang_type": LangRec.EN,
-        "EngineConfig.onnxruntime.intra_op_num_threads": 1,
-        "EngineConfig.onnxruntime.providers": [(provider, {"device_id": int(device_id)})],
-    }
 
 
 def pixel_box(value: Any, width: int, height: int) -> dict[str, float] | None:
@@ -221,6 +209,21 @@ def similarity(a: Any, b: Any) -> float:
     return difflib.SequenceMatcher(None, clean(a), clean(b)).ratio()
 
 
+def line_box_to_yxyx(line: dict[str, Any], width: int, height: int) -> list[int] | None:
+    parts = line.get("parts") if isinstance(line.get("parts"), list) else []
+    if any(
+        str((part.get("geometry") or {}).get("status")) == "craft-title-refined"
+        for part in parts
+        if isinstance(part, dict)
+    ):
+        try:
+            from .craft_title import outward_pixel_box_to_yxyx
+        except ImportError:
+            from craft_title import outward_pixel_box_to_yxyx
+        return outward_pixel_box_to_yxyx(line["bbox_px"], width, height)
+    return pixel_box_to_yxyx(line.get("bbox_px"), width, height)
+
+
 def refine_caption(caption: dict[str, Any], detections: list[dict[str, Any]], width: int, height: int, route: str, minimum: float) -> tuple[dict[str, Any], dict[str, Any]]:
     result = copy.deepcopy(caption)
     elements = caption_elements(result)
@@ -236,7 +239,7 @@ def refine_caption(caption: dict[str, Any], detections: list[dict[str, Any]], wi
             continue
         best = None
         for index, line in enumerate(lines):
-            metrics = box_overlap(element.get("bbox"), pixel_box_to_yxyx(line["bbox_px"], width, height))
+            metrics = box_overlap(element.get("bbox"), line_box_to_yxyx(line, width, height))
             score = similarity(element.get("text"), line["text"]) * 1.5 + metrics["iou"] + metrics["a_coverage"]
             if best is None or score > best[0]:
                 best = (score, index, line, metrics)
@@ -244,7 +247,7 @@ def refine_caption(caption: dict[str, Any], detections: list[dict[str, Any]], wi
             _, index, line, metrics = best
             old = {"text": element.get("text"), "bbox": element.get("bbox")}
             element["text"] = line["text"]
-            element["bbox"] = pixel_box_to_yxyx(line["bbox_px"], width, height)
+            element["bbox"] = line_box_to_yxyx(line, width, height)
             element["desc"] = "Visible text refined by OCR"
             element["source_stage"] = "ocr"
             used.add(index)
@@ -253,7 +256,7 @@ def refine_caption(caption: dict[str, Any], detections: list[dict[str, Any]], wi
     for index, line in enumerate(lines):
         if index in used or float(line["score"]) < new_threshold or len(re.sub(r"\W+", "", line["text"])) < 2:
             continue
-        bbox = pixel_box_to_yxyx(line["bbox_px"], width, height)
+        bbox = line_box_to_yxyx(line, width, height)
         duplicate = any(item.get("type") == "text" and similarity(item.get("text"), line["text"]) >= 0.92 and box_overlap(item.get("bbox"), bbox)["iou"] >= 0.15 for item in elements)
         if duplicate:
             continue
@@ -306,31 +309,51 @@ class FMSRapidOCRRefine:
         by_index = {int(item.get("index", idx)): copy.deepcopy(item) for idx, item in enumerate(records)}
         out_dir = artifact_dir(output_dir, run_name, "04-ocr")
         provider = resolve_provider(ocr_mode, gpu_provider)
-        engine = None
+        photo_engine = None
+        design_engine = None
         if provider is not None:
-            from rapidocr import RapidOCR
+            try:
+                from .design_ocr import DesignOCREngine, create_photo_engine
+            except ImportError:
+                from design_ocr import DesignOCREngine, create_photo_engine
 
-            key = (provider, int(device_id) if provider != "CPUExecutionProvider" else 0)
-            engine = _ENGINE_CACHE.get(key)
-            if engine is None:
-                params = rapidocr_params(provider, int(device_id)) if provider != "CPUExecutionProvider" else None
-                try:
-                    engine = RapidOCR(params=params) if params else RapidOCR()
-                except ValueError:
-                    provider, key, engine = "CPUExecutionProvider", ("CPUExecutionProvider", 0), RapidOCR()
-                _ENGINE_CACHE[key] = engine
+            routes = {str(item.get("route") or "photo").casefold() for item in by_index.values()}
+            cache_device = int(device_id) if provider != "CPUExecutionProvider" else 0
+            if "design" in routes:
+                key = ("design", provider, cache_device)
+                design_engine = _ENGINE_CACHE.get(key)
+                if design_engine is None:
+                    design_engine = DesignOCREngine(provider, cache_device)
+                    _ENGINE_CACHE[key] = design_engine
+            if any(route != "design" for route in routes):
+                key = ("photo", provider, cache_device)
+                photo_engine = _ENGINE_CACHE.get(key)
+                if photo_engine is None:
+                    photo_engine = create_photo_engine(provider, cache_device)
+                    _ENGINE_CACHE[key] = photo_engine
         output_records, audits = [], []
         for index in range(int(images.shape[0])):
             record = by_index.get(index, {"index": index, "caption": {}})
             pil = tensor_to_pil(images[index : index + 1])
             input_path = out_dir / f"{index:04d}-input.png"
             pil.save(input_path)
-            detections = extract_detections(engine(str(input_path)), pil.width, pil.height) if engine is not None else []
+            route = str(record.get("route") or "photo").casefold()
+            profile_audit: dict[str, Any] = {}
+            if provider is None:
+                detections = []
+            elif route == "design" and design_engine is not None:
+                geometry_dir = out_dir / f"{index:04d}" / "geometry"
+                detections, profile_audit = design_engine.run(pil, geometry_dir)
+            elif photo_engine is not None:
+                detections = extract_detections(photo_engine(str(input_path)), pil.width, pil.height)
+                profile_audit = {"model": "PP-OCRv5-mobile", "rapidocr_version": "3.9.1", "scales": [2000]}
+            else:
+                detections = []
             caption = record.get("caption") if isinstance(record.get("caption"), dict) else {"high_level_description": "", "style_description": {}, "compositional_deconstruction": {"background": "", "elements": []}}
-            refined, audit = refine_caption(caption, detections, pil.width, pil.height, str(record.get("route") or "photo"), float(min_confidence))
+            refined, audit = refine_caption(caption, detections, pil.width, pil.height, route, float(min_confidence))
             record["stage"] = "ocr"
             record["caption"] = refined
-            record["ocr"] = {"enabled": provider is not None, "provider": provider, "detections": detections, **audit}
+            record["ocr"] = {"enabled": provider is not None, "provider": provider, "profile": profile_audit, "detections": detections, **audit}
             output_records.append(record)
             audits.append({"index": index, **record["ocr"]})
             write_json(out_dir / f"{index:04d}" / "record.json", record)
