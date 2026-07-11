@@ -1,31 +1,38 @@
 from __future__ import annotations
 
 try:
-    from .final_json import FMSBBoxCaptionJSON
-    from .fms_wrappers import FMSFlorence2RunPlus, FMSSam2AutoSegmentationPlus
-    from .proposal_builder import FMSDynamicProposalBuilder
-    from .qwen_server import FMSQwenVL, FMSQwenVLCropCaptionBatch
+    from .fusion import FMSCaptionFusion
+    from .llama32 import FMSQwen32BLlamaSecondPass
+    from .ocr import FMSRapidOCRRefine
+    from .qwen32_first import FMSQwen32BLlamaFirstPass
+    from .sam import FMSSAM3BBoxCorrect, FMSSAM3ModelLoader
+    from .ultralytics_person import FMSUltralyticsPersonSupplement
 except ImportError:
-    from final_json import FMSBBoxCaptionJSON
-    from fms_wrappers import FMSFlorence2RunPlus, FMSSam2AutoSegmentationPlus
-    from proposal_builder import FMSDynamicProposalBuilder
-    from qwen_server import FMSQwenVL, FMSQwenVLCropCaptionBatch
+    from fusion import FMSCaptionFusion
+    from llama32 import FMSQwen32BLlamaSecondPass
+    from ocr import FMSRapidOCRRefine
+    from qwen32_first import FMSQwen32BLlamaFirstPass
+    from sam import FMSSAM3BBoxCorrect, FMSSAM3ModelLoader
+    from ultralytics_person import FMSUltralyticsPersonSupplement
 
 
 NODE_CLASS_MAPPINGS = {
-    "FMSQwenVL": FMSQwenVL,
-    "FMSQwenVLCropCaptionBatch": FMSQwenVLCropCaptionBatch,
-    "FMSFlorence2RunPlus": FMSFlorence2RunPlus,
-    "FMSSam2AutoSegmentationPlus": FMSSam2AutoSegmentationPlus,
-    "FMSDynamicProposalBuilder": FMSDynamicProposalBuilder,
-    "FMSBBoxCaptionJSON": FMSBBoxCaptionJSON,
+    "FMSQwen32BLlamaFirstPass": FMSQwen32BLlamaFirstPass,
+    "FMSUltralyticsPersonSupplement": FMSUltralyticsPersonSupplement,
+    "FMSQwen32BLlamaSecondPass": FMSQwen32BLlamaSecondPass,
+    "FMSCaptionFusion": FMSCaptionFusion,
+    "FMSRapidOCRRefine": FMSRapidOCRRefine,
+    "FMSSAM3ModelLoader": FMSSAM3ModelLoader,
+    "FMSSAM3BBoxCorrect": FMSSAM3BBoxCorrect,
 }
 
+
 NODE_DISPLAY_NAME_MAPPINGS = {
-    "FMSQwenVL": "fms QwenVL",
-    "FMSQwenVLCropCaptionBatch": "fms QwenVL Crop Caption Batch",
-    "FMSFlorence2RunPlus": "fms Florence2Run Plus",
-    "FMSSam2AutoSegmentationPlus": "fms Sam2 Auto Segmentation Plus",
-    "FMSDynamicProposalBuilder": "fms Dynamic Proposal Builder",
-    "FMSBBoxCaptionJSON": "fms BBox Caption JSON",
+    "FMSQwen32BLlamaFirstPass": "FMS Qwen3-VL 32B Llama First Pass",
+    "FMSUltralyticsPersonSupplement": "FMS Ultralytics Person Supplement",
+    "FMSQwen32BLlamaSecondPass": "FMS Qwen3-VL 32B Llama Second Pass",
+    "FMSCaptionFusion": "FMS Deterministic Caption Fusion",
+    "FMSRapidOCRRefine": "FMS RapidOCR Refine",
+    "FMSSAM3ModelLoader": "FMS SAM3 Model Loader",
+    "FMSSAM3BBoxCorrect": "FMS SAM3 BBox Correct",
 }

@@ -1,16 +1,19 @@
-# Source Notices
+# Source notices
 
-This package contains repo-local FMS wrapper/derivative nodes assembled for the
-unknown-region bbox caption workflow.
+- The structured Ideogram caption contract is adapted from ai-toolkit by
+  Ostris, LLC under the MIT License. The required copyright and license text is
+  in `LICENSE.ai-toolkit`.
+- Qwen model weights retain their own license. The two 32B GGUF stages launch
+  the locally installed llama.cpp `llama-server` with local weights only.
+- OCR uses RapidOCR and ONNX Runtime.
+- Optional person supplementation imports the locally installed Ultralytics
+  package and a user-provided local YOLO checkpoint. Ultralytics software and
+  model weights retain their own AGPL-3.0 or separately purchased enterprise
+  licensing terms; this repository does not redistribute them.
+- SAM correction uses ComfyUI's installed SAM3.1 implementation and locally
+  installed checkpoint.
+- The fusion, canonical record schema, OCR merge policy, visual-box prompt
+  orchestration, mask-to-box conversion, and SAM acceptance layer are
+  repository-local implementations.
 
-- QwenVL GGUF support is derived from `ComfyUI-QwenVL` by 1038lab. The source
-  headers identify the integration as GPL-3.0 and the upstream project is
-  https://github.com/1038lab/ComfyUI-QwenVL.
-- The llama-server execution path and 32B local defaults are derived from the
-  local `comfyui_ig4-i2i` node implementation.
-- Florence2 wrapper behavior mirrors `ComfyUI-Florence2` by kijai, licensed MIT:
-  https://github.com/kijai/ComfyUI-Florence2.
-- SAM2 wrapper behavior mirrors `ComfyUI-segment-anything-2` by kijai:
-  https://github.com/kijai/ComfyUI-segment-anything-2.
-
-The installed third-party node folders are not modified by this package.
+No installed third-party source files are modified by this package.

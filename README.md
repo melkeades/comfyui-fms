@@ -1,0 +1,69 @@
+# comfyui-fms VL caption pipeline
+
+The `vl` implementation is a staged, image-only structured-caption pipeline:
+
+1. Qwen3-VL 32B Instruct Q4_K_S GGUF full-resolution first pass using the ai-toolkit Ideogram caption contract.
+2. Photo-only additive Ultralytics person supplementation.
+3. A second Qwen3-VL 32B GGUF detail pass through `llama-server`.
+4. Deterministic fusion with the supplemented first pass as anchor owner.
+5. Route-independent RapidOCR text-only refinement.
+6. SAM3.1 visual box-prompt segmentation with conservative mask-to-bbox
+   correction for object and person anchors.
+
+All internal and final caption boxes use normalized `[y1,x1,y2,x2]` values on
+a 0–1000 grid. Raw Qwen boxes are parsed once as `[x1,y1,x2,y2]`.
+
+## Local models
+
+- Put the [Qwen3-VL 32B Instruct model](https://huggingface.co/unsloth/Qwen3-VL-32B-Instruct-GGUF)
+  and mmproj below `ComfyUI/models/llm/GGUF`, set `FMS_QWEN32_MODEL_DIR`, or use
+  the installed LM Studio directory. Both Qwen stages use local files only.
+- Put `yolo26x.pt` below `ComfyUI/models/ultralytics/bbox`. The person node uses
+  this exact local model and never downloads or silently substitutes weights.
+- Put `sam3.1_multiplex_fp16.safetensors` in `ComfyUI/models/checkpoints`.
+  Despite occasional “BF16” shorthand, this official-shaped checkpoint contains
+  FP16 tensors. The FMS loader keeps the existing `MODEL` connection, so older
+  workflow wiring does not need an additional socket.
+- Put `llama-server` on `PATH`, set `FMS_LLAMA_SERVER_BIN`, or enter its path in
+  either Qwen node.
+
+Each 32B node uses one serialized server slot, no RAM prompt cache, and stops its
+hidden `llama-server` process after the stage call.
+
+The deterministic first pass uses one ai-toolkit-style image-only caption call.
+It sends the original full-resolution image to llama.cpp with a fixed 4096-token
+vision budget. Seed 1, greedy sampling, the canonical generic prompt, and the
+3072-token output limit are the defaults. No inventory audit or additional
+grounding pass is used.
+
+The Ultralytics node runs only for photo-route records. Existing Qwen elements
+are immutable: detections at confidence 0.60 or greater may add a generic
+`person` anchor only when they are spatially unmatched. Scores from 0.45 to 0.60
+are recorded for audit but are not inserted.
+A spatially unmatched detection
+that still overlaps or centers inside an existing person requires confidence
+0.80, preventing offset boxes for the same broad person from being duplicated.
+Explicit couple, family, group, people, and crowd anchors accept multiple
+detector matches without being split.
+
+## Outputs
+
+Every node returns records JSON, a rendered preview, and its artifact folder.
+Raw model responses, normalized records, decisions, runtime information, and
+overlays are written only below `_artifacts/`. Product inference uses images
+only; saved artifacts and test manifests are never read by product nodes.
+
+RapidOCR runs for every route. Confidence filtering, line grouping, replacement,
+and new-text insertion use the same gates for photos and designs; OCR can never
+change object elements.
+
+The SAM stage batches all eligible canonical boxes for one image as visual box
+prompts. It does not use exhaustive text-concept discovery for bbox correction.
+Individual masks are converted to candidate boxes and accepted only through the
+conservative area, overlap, center, edge-movement, and narrow-target gates. Text,
+limbs, unstable object parts, and rejected masks keep their incoming boxes.
+Masks, decisions, proposal overlays, and final overlays are recorded under the
+stage artifact directory.
+
+The API-format example is `workflows/fms_vl_pipeline_api.json`; the editable
+Comfy graph is `workflows/fms_vl_pipeline_ui.json`.

@@ -1,0 +1,110 @@
+{
+  "1": {
+    "class_type": "LoadImage",
+    "inputs": {"image": "input.png"}
+  },
+  "2": {
+    "class_type": "FMSQwen32BLlamaFirstPass",
+    "inputs": {
+      "images": ["1", 0],
+      "model_path": "D:\\lmstudio\\unsloth\\Qwen3-VL-32B-Instruct-GGUF\\Qwen3-VL-32B-Instruct-Q4_K_S.gguf",
+      "mmproj_path": "D:\\lmstudio\\unsloth\\Qwen3-VL-32B-Instruct-GGUF\\mmproj-F32.gguf",
+      "llama_server_bin": "",
+      "device": "cuda:0",
+      "ctx": 10240,
+      "n_batch": 2048,
+      "gpu_layers": -1,
+      "image_tokens": 4096,
+      "mtmd_batch_max_tokens": 8192,
+      "max_tokens": 3072,
+      "temperature": 0.0,
+      "repetition_penalty": 1.0,
+      "seed": 1,
+      "additional_instructions": "Describe only visible content. Be decisive about observed attributes without hedging. Keep one object anchor per clearly separable physical instance and do not split ordinary parts. Defer all text transcription and text boxes to later stages.",
+      "output_dir": "_artifacts/vl_pipeline",
+      "run_name": "reference"
+    }
+  },
+  "13": {
+    "class_type": "FMSUltralyticsPersonSupplement",
+    "inputs": {
+      "images": ["1", 0],
+      "first_pass_records_json": ["2", 0],
+      "model_path": "H:\\cg-git\\ComfyUI\\models\\ultralytics\\bbox\\yolo26x.pt",
+      "device": "cuda:0",
+      "imgsz": 1280,
+      "add_confidence": 0.60,
+      "output_dir": "_artifacts/vl_pipeline",
+      "run_name": "reference"
+    }
+  },
+  "3": {
+    "class_type": "FMSQwen32BLlamaSecondPass",
+    "inputs": {
+      "images": ["1", 0],
+      "first_pass_records_json": ["13", 0],
+      "model_path": "D:\\lmstudio\\unsloth\\Qwen3-VL-32B-Instruct-GGUF\\Qwen3-VL-32B-Instruct-Q4_K_S.gguf",
+      "mmproj_path": "D:\\lmstudio\\unsloth\\Qwen3-VL-32B-Instruct-GGUF\\mmproj-F32.gguf",
+      "llama_server_bin": "",
+      "device": "cuda:0",
+      "ctx": 10240,
+      "n_batch": 2048,
+      "gpu_layers": -1,
+      "image_tokens": 4096,
+      "mtmd_batch_max_tokens": 8192,
+      "max_tokens": 3072,
+      "temperature": 0.0,
+      "repetition_penalty": 1.1,
+      "seed": 1,
+      "output_dir": "_artifacts/vl_pipeline",
+      "run_name": "reference"
+    }
+  },
+  "4": {
+    "class_type": "FMSCaptionFusion",
+    "inputs": {
+      "images": ["1", 0],
+      "first_pass_records_json": ["13", 0],
+      "second_pass_records_json": ["3", 0],
+      "output_dir": "_artifacts/vl_pipeline",
+      "run_name": "reference"
+    }
+  },
+  "5": {
+    "class_type": "FMSRapidOCRRefine",
+    "inputs": {
+      "images": ["1", 0],
+      "fused_records_json": ["4", 0],
+      "ocr_mode": "auto",
+      "gpu_provider": "CUDAExecutionProvider",
+      "device_id": 0,
+      "min_confidence": 0.55,
+      "output_dir": "_artifacts/vl_pipeline",
+      "run_name": "reference"
+    }
+  },
+  "6": {
+    "class_type": "FMSSAM3ModelLoader",
+    "inputs": {"checkpoint": "sam3.1_multiplex_fp16.safetensors"}
+  },
+  "7": {
+    "class_type": "FMSSAM3BBoxCorrect",
+    "inputs": {
+      "images": ["1", 0],
+      "ocr_records_json": ["5", 0],
+      "sam3_model": ["6", 0],
+      "threshold": 0.35,
+      "refine_iterations": 2,
+      "photo_padding": 4,
+      "design_padding": 20,
+      "output_dir": "_artifacts/vl_pipeline",
+      "run_name": "reference"
+    }
+  },
+  "8": {"class_type": "PreviewImage", "inputs": {"images": ["2", 2]}},
+  "14": {"class_type": "PreviewImage", "inputs": {"images": ["13", 2]}},
+  "9": {"class_type": "PreviewImage", "inputs": {"images": ["3", 2]}},
+  "10": {"class_type": "PreviewImage", "inputs": {"images": ["4", 2]}},
+  "11": {"class_type": "PreviewImage", "inputs": {"images": ["5", 2]}},
+  "12": {"class_type": "PreviewImage", "inputs": {"images": ["7", 3]}}
+}

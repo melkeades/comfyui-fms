@@ -1,4 +1,7 @@
 _artifacts/
+_deps/
 __pycache__/
-*.pyc
+*.py[cod]
 .pytest_cache/
+.coverage
+htmlcov/
