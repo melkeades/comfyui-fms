@@ -134,21 +134,36 @@ FIRST_PASS_CAPTION:
 
 
 DESIGN_SECOND_PASS_PROMPT = r"""
-Perform a second, design-layout grounding inventory of the full image. This is
-not an OCR pass. Locate missing NON-TEXT visual components whose visible outer
-boundaries matter to the design, even when the first pass or later OCR already
-captures text, icons, products, or pictures inside them.
+Perform a second, independent completeness and design-layout grounding
+inventory of the full image. This is not an OCR pass. Locate both missing
+semantic visual subjects and missing structural components whose visible
+outer boundaries matter to the design.
 
 Return one JSON object only:
-{"elements":[{"bbox":[x1,y1,x2,y2],"label":"button"}]}
-Every element has exactly the two shown keys. `label` must be exactly one of:
+{"elements":[{"bbox":[x1,y1,x2,y2],"category":"button","description":"yellow rounded call-to-action button"}]}
+Every element has exactly the three shown keys. `category` must be exactly one
+of:
 button, toggle, input, card, panel, section, image, media_frame, device_frame,
 screen, logo, icon, badge, chip, avatar, navigation, toolbar. Object type is
-assigned after parsing. Return at most 64 unique elements. Never repeat the same
-label and bbox; stop immediately after the last unique component.
+assigned after parsing. Semantic categories are:
+object, person, animal, plant, food, product, furniture, vehicle, equipment,
+illustration, decorative_asset, background_region.
+`description` names the visible subject or component first and briefly states
+its observed appearance; it never transcribes text. Return at most 64 unique
+elements. Never repeat the same category and bbox; stop immediately after the
+last unique component.
 
-Silently scan the canvas in spatial order and locate every missing instance in
-these generic design-component categories:
+FIRST_PASS_CAPTION lists only independently grounded boxes. A component is
+already covered only when it has its own first-pass element and bbox. A child
+mentioned inside a parent description is NOT covered and must be added when it
+has a clear independent extent. A broad page, poster, panel, or screen bbox
+does not cover the people, products, food, illustrations, photographs,
+decorative assets, cards, buttons, or other children inside it.
+
+Silently scan the canvas in this order: outermost visible background surfaces,
+prominent semantic subjects, large containers, then compact controls and
+marks. Locate every missing instance in these generic design-component
+categories:
 - button, call-to-action, toggle, input, or other bounded control, including
   its visible fill, border, rounded shape, or shadow rather than only its text;
 - card, panel, tile, banner, or bounded content block with a solid-color,
@@ -161,6 +176,16 @@ these generic design-component categories:
   alone does not substitute for the visible non-text mark;
 - icon, badge, chip, tag, avatar, decorative control, or compact visual mark;
 - visibly bounded header, navigation container, toolbar, or grouped control.
+- prominent semantic visual subjects such as people, products, food, plants,
+  furniture, devices, photographs, illustrations, and large decorative assets
+  that lack their own first-pass box;
+- coherent design background regions with a visible solid fill, gradient,
+  image surface, or boundary. Always ground the outermost visible canvas
+  surface before inner components. When one continuous surface is visible at
+  all four image edges or in the gaps between foreground panels, use one
+  full-canvas background_region [0,0,1000,1000]. When distinct major bands or
+  surfaces have visible boundaries, ground each region at its visible extent.
+  Do not infer a hidden surface that is not visible anywhere.
 
 A parent container and its child content are different valid components. Add a
 missing card or button even when one or more children inside it already have
@@ -169,12 +194,14 @@ box covering the same visible whole. Fit the OUTER visible component boundary,
 not an inner text line, and add each component exactly once.
 
 Do not output free-floating text or text-line boxes; OCR handles them later. Do
-not output the whole page, the full-canvas background, an inferred whitespace
-grid, a broad section with no visible surface boundary, or purely ambient
-gradient/glow/shadow/noise. Do not invent a container where no fill, edge,
-image boundary, border, corner, or coherent surface is visible. Letters or
-glyphs alone are never evidence for a component. Do not transcribe or describe
-inner text and do not invent labels outside the controlled list.
+not output an inferred whitespace grid, a broad section with no visible
+surface boundary, or purely ambient glow/shadow/noise. Do not invent a
+container where no fill, edge, image boundary, border, corner, or coherent
+surface is visible. Letters or glyphs alone are never evidence for a
+component. A bare text navigation link is not a component: `navigation` means
+the visibly grouped or bounded navigation container, never each word inside
+it. Do not transcribe inner text and do not invent categories outside the
+controlled list.
 Return {"elements":[]} only after checking every category across the full
 canvas.
 

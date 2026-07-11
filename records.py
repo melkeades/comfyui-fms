@@ -18,6 +18,7 @@ ARTIFACT_ROOT = REPO_ROOT / "_artifacts"
 SCHEMA_VERSION = "fms-caption-v1"
 GRID = 1000
 INTERNAL_ELEMENT_KEYS = {
+    "design_category",
     "element_id",
     "source_stage",
     "fusion_role",
@@ -283,6 +284,9 @@ def normalize_element(raw: Any, raw_bbox_order: str = "xyxy") -> OrderedDict[str
     if element_type == "text" and text:
         out["text"] = text
     out["desc"] = desc or f"Visible text '{text}'"
+    design_category = str(raw.get("category") or "").strip().casefold()
+    if design_category:
+        out["design_category"] = design_category
     palette: list[str] = []
     for color in raw.get("color_palette") or []:
         normalized = _hex(color)

@@ -107,6 +107,7 @@ def main() -> int:
     labels = [source.stem for source in sources]
     source_images = [Image.open(source).convert("RGB") for source in sources]
     tensors = [pil_to_tensor(image) for image in source_images]
+    first_previews = [render(tensor, record.get("caption") or {}, "qwen32_llama_first") for tensor, record in zip(tensors, first_records)]
     write_json(root / "reused-first-pass-records.json", {
         "schema_version": "fms-caption-v1",
         "source_run": str(first_pass_root),
@@ -116,6 +117,7 @@ def main() -> int:
     second_dir = root / "02-qwen32-llama"
     second_records: list[dict[str, Any]] = []
     second_previews = []
+    union_previews = []
     _release_comfy_models()
     server = LlamaServer(second_dir / "logs")
     try:
@@ -163,6 +165,9 @@ def main() -> int:
             second_records.append(record)
             preview = render(tensor, caption or {}, "qwen32_llama")
             second_previews.append(preview)
+            union_caption = copy.deepcopy(first.get("caption") or {})
+            caption_elements(union_caption).extend(copy.deepcopy(caption_elements(caption)))
+            union_previews.append(render(tensor, union_caption, ""))
             write_text(item_dir / "prompt.txt", prompt)
             write_text(item_dir / "raw.txt", raw)
             write_json(item_dir / "record.json", record)
@@ -179,7 +184,9 @@ def main() -> int:
         server.stop()
 
     write_json(second_dir / "records.json", {"schema_version": "fms-caption-v1", "items": second_records})
+    make_grid(first_previews, labels, root / "01-reused-first-pass-grid.png")
     make_grid(second_previews, labels, root / "02-second-pass-grid.png")
+    make_grid(union_previews, labels, root / "02b-union-grid.png")
 
     if args.second_only:
         result = "PASS" if all(record.get("status") == "ok" for record in second_records) else "FAIL"
@@ -203,6 +210,8 @@ def main() -> int:
                 for source, first, second in zip(sources, first_records, second_records)
             ],
             "second_grid": str(root / "02-second-pass-grid.png"),
+            "first_grid": str(root / "01-reused-first-pass-grid.png"),
+            "union_grid": str(root / "02b-union-grid.png"),
         }
         write_json(root / "summary.json", summary)
         print(json.dumps(summary, indent=2), flush=True)

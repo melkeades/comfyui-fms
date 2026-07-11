@@ -1,10 +1,11 @@
 # comfyui-fms VL caption pipeline
 
-The `vl` implementation is a staged, image-only structured-caption pipeline:
+This repository provides a staged, image-only structured-caption pipeline:
 
 1. Qwen3-VL 32B Instruct Q4_K_S GGUF full-resolution first pass using the ai-toolkit Ideogram caption contract.
 2. Photo-only additive Ultralytics person supplementation.
-3. A second Qwen3-VL 32B GGUF detail pass through `llama-server`.
+3. A route-specific second Qwen3-VL 32B GGUF completeness pass through
+   `llama-server`.
 4. Deterministic fusion with the supplemented first pass as anchor owner.
 5. Route-independent OCR text refinement, with CRAFT geometry correction only
    for large design-route title lines.
@@ -31,18 +32,24 @@ a 0–1000 grid. Raw Qwen boxes are parsed once as `[x1,y1,x2,y2]`.
 Each 32B node uses one serialized server slot, no RAM prompt cache, and stops its
 hidden `llama-server` process after the stage call.
 
-The deterministic first pass uses one ai-toolkit-style image-only caption call.
-It sends the original full-resolution image to llama.cpp with a fixed 4096-token
-vision budget. Seed 1, greedy sampling, the canonical generic prompt, and the
-3072-token output limit are the defaults. No inventory audit or additional
-grounding pass is used.
+The deterministic first pass uses the frozen, conservative ai-toolkit-style
+image-only caption call that was validated on the photo route. It sends the
+original full-resolution image to llama.cpp with a fixed 4096-token vision
+budget. Seed 1, greedy sampling, the canonical generic prompt, and the
+3072-token output limit are the defaults. It classifies the route, retains
+background and style prose, and emits broad semantic anchors. Design-specific
+decomposition is intentionally deferred so it cannot perturb photo results.
 
 The second pass is route-specific. Photo records use a missing-detail spatial
-inventory. Design records use controlled grounding labels for visible
-non-text structure: buttons, cards, panels, bounded sections, images, device
-frames, logos, icons, toggles, badges, and navigation. A visible container can
-be added even when its child content is already grounded; free-floating text
-remains the OCR stage's responsibility.
+inventory. Design records run an independent semantic-and-structural inventory
+covering missing people, products, food, illustrations and decorative assets,
+as well as buttons, cards, panels, bounded sections, images, device frames,
+logos, icons, toggles, badges, navigation containers, and visible background
+regions. Only independently grounded first-pass boxes and short subject names
+are supplied as context; a child mentioned inside broad parent prose does not
+count as grounded. Each design addition carries a controlled internal category,
+a concise description, and a normalized bbox. Free-floating text remains the
+OCR stage's responsibility.
 
 The Ultralytics node runs only for photo-route records. Existing Qwen elements
 are immutable: detections at confidence 0.60 or greater may add a generic
@@ -60,6 +67,9 @@ Every node returns records JSON, a rendered preview, and its artifact folder.
 Raw model responses, normalized records, decisions, runtime information, and
 overlays are written only below `_artifacts/`. Product inference uses images
 only; saved artifacts and test manifests are never read by product nodes.
+The fusion node preserves accepted first-pass anchors, admits distinct nested
+design children, and removes same-category duplicates. Background regions and
+other broad design surfaces remain audit-only in SAM.
 
 RapidOCR runs for every route and is pinned to `3.9.1` in the repo-local
 `_deps/rapidocr391` runtime. Designs use the local PP-OCRv6 medium detector and

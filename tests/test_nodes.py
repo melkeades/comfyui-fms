@@ -276,3 +276,10 @@ def test_sam_node_keeps_wiring_and_uses_visual_box_prompts():
     assert audit["mode"] == "visual-box-prompt-refinement"
     assert audit["discovery_prompt_count"] == 0
     assert preview.shape == (1, 100, 100, 3)
+
+
+def test_ui_workflow_preserves_first_pass_batch_and_vision_token_order():
+    workflow = json.loads((Path(__file__).parents[1] / "workflows" / "fms_vl_pipeline_ui.json").read_text(encoding="utf-8"))
+    node = next(item for item in workflow["nodes"] if item["type"] == "FMSQwen32BLlamaFirstPass")
+    # model, mmproj, server, device, then ctx/n_batch/gpu_layers/image_tokens/mtmd
+    assert node["widgets_values"][4:9] == [10240, 2048, -1, 4096, 8192]

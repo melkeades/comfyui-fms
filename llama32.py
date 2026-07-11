@@ -4,6 +4,7 @@ import base64
 import gc
 import json
 import os
+import re
 import shutil
 import socket
 import subprocess
@@ -61,6 +62,9 @@ DESIGN_STRUCTURE_LABELS = {
     "button", "toggle", "input", "card", "panel", "section", "image",
     "media_frame", "device_frame", "screen", "logo", "icon", "badge",
     "chip", "avatar", "navigation", "toolbar",
+    "object", "person", "animal", "plant", "food", "product", "furniture",
+    "vehicle", "equipment", "illustration", "decorative_asset",
+    "background_region",
 }
 
 
@@ -71,7 +75,7 @@ def enforce_design_structure_policy(caption: Any, limit: int = 64) -> tuple[Any,
     dropped: list[dict[str, Any]] = []
     seen: set[tuple[str, tuple[int, ...]]] = set()
     for index, element in enumerate(elements):
-        label = str(element.get("desc") or "").strip().casefold()
+        label = str(element.get("design_category") or element.get("desc") or "").strip().casefold()
         bbox = tuple(element.get("bbox") or [])
         reason = ""
         if label not in DESIGN_STRUCTURE_LABELS:
@@ -352,8 +356,23 @@ def compact_first_record(record: dict[str, Any]) -> dict[str, Any]:
     style = caption.get("style_description") if isinstance(caption, dict) else {}
     medium = style.get("medium", "") if isinstance(style, dict) else ""
     elements = []
+    design_route = str(record.get("route") or "").strip().casefold() == "design"
     for element in caption_elements(record.get("caption") or {}):
-        item = {key: element[key] for key in ("element_id", "type", "bbox", "text", "desc") if key in element}
+        item = {key: element[key] for key in ("element_id", "type", "bbox", "text") if key in element}
+        description = str(element.get("desc") or "").strip()
+        if design_route and description:
+            # A parent description can mention ungrounded children. Supplying
+            # only the leading subject prevents that prose from masquerading
+            # as child coverage in the independent second pass.
+            subject = re.split(
+                r"[,.;]|\b(?:with|featuring|containing|showing|holding|wearing|displaying|including)\b",
+                description,
+                maxsplit=1,
+                flags=re.IGNORECASE,
+            )[0].strip()
+            item["subject"] = subject or description
+        elif description:
+            item["desc"] = description
         elements.append(item)
     return {
         "status": record.get("status"),

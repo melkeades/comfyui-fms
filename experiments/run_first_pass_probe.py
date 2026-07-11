@@ -58,10 +58,14 @@ def make_grid(images: list[Any], labels: list[str], path: Path) -> None:
 
 
 def load_baseline(root: Path, sources: list[Path]) -> list[dict[str, Any]]:
-    candidates = [root / "01-qwen8-bf16" / "records.json", root / "records.json"]
+    candidates = [
+        root / "01-qwen32-llama" / "records.json",
+        root / "01-qwen8-bf16" / "records.json",
+        root / "records.json",
+    ]
     records_path = next((path for path in candidates if path.is_file()), None)
     if records_path is None:
-        raise FileNotFoundError(f"8B baseline records not found below {root}")
+        raise FileNotFoundError(f"First-pass baseline records not found below {root}")
     payload = json.loads(records_path.read_text(encoding="utf-8"))
     items = payload.get("items", [])
     by_stem = {Path(str(item.get("source_path", ""))).stem.casefold(): item for item in items if item.get("source_path")}
@@ -247,7 +251,7 @@ def main() -> int:
         for source, baseline, candidate, candidate_preview in zip(sources, baseline_records, records, previews):
             image = pil_to_tensor(Image.open(source).convert("RGB"))
             paired_previews.extend([render(image, baseline.get("caption") or {}, "qwen8_bf16"), candidate_preview])
-            paired_labels.extend([f"{source.stem} | 8B BF16 baseline", f"{source.stem} | 32B Instruct Q4_K_S"])
+            paired_labels.extend([f"{source.stem} | accepted baseline", f"{source.stem} | revised prompt"])
             comparison.append(compare_record(baseline, candidate, source))
         make_grid(paired_previews, paired_labels, root / "00-8b-vs-32b-grid.png")
         write_json(root / "comparison.json", {"items": comparison})

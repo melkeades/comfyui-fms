@@ -12,7 +12,7 @@ import llama32
 from craft_title import is_large_title, merge_same_line_title_fragments, outward_pixel_box_to_yxyx, select_craft_title_box
 from design_ocr import merge_multiscale_detections
 from fusion import element_category, fuse_records
-from llama32 import LlamaServer, enforce_design_structure_policy
+from llama32 import LlamaServer, compact_first_record, enforce_design_structure_policy
 from ocr import extract_detections, line_box_to_yxyx, refine_caption
 from prompts import DEFAULT_ADDITIONAL_INSTRUCTIONS, first_prompt, second_prompt, second_prompt_family
 from records import (
@@ -235,6 +235,8 @@ def test_first_prompt_uses_canonical_ai_toolkit_caption_contract():
     assert '"type":"obj"' in prompt
     assert "[SYSTEM]" in prompt and "[USER]" in prompt
     assert "instance_inventory" not in prompt and "bbox_2d" not in prompt
+    assert "emit the whole visible carrier as one" in prompt
+    assert "physical or depicted instance" not in prompt
 
 
 def test_llama_invoke_uses_image_first_sampler_and_finish_reason(tmp_path, monkeypatch):
@@ -287,15 +289,20 @@ def test_second_pass_prompt_routes_scene_media_without_fixture_rules():
     design_prompt = second_prompt(context, "design", "graphic_design")
     assert "independent spatial inventory" in photo_prompt
     assert "This is not the OCR pass" in photo_prompt
-    assert "design-layout grounding inventory" in design_prompt
+    assert "design-layout grounding\ninventory" in design_prompt
     assert "button, call-to-action" in design_prompt
     assert "card, panel, tile" in design_prompt
     assert "Do not output free-floating text" in design_prompt
     assert '"type":"text"' not in design_prompt
     assert '"type":"obj"' not in design_prompt
     assert "glyphs alone are never evidence" in design_prompt
-    assert '"label":"button"' in design_prompt
-    assert "labels outside the controlled list" in design_prompt
+    assert '"category":"button"' in design_prompt
+    assert '"description":"yellow rounded call-to-action button"' in design_prompt
+    assert "background_region" in design_prompt
+    assert "Always ground the outermost visible canvas" in design_prompt
+    assert "bare text navigation link is not a component" in design_prompt
+    assert "A child" in design_prompt and "is NOT covered" in design_prompt
+    assert "categories outside" in design_prompt
 
 
 def test_design_structure_policy_deduplicates_and_rejects_uncontrolled_labels():
@@ -312,6 +319,34 @@ def test_design_structure_policy_deduplicates_and_rejects_uncontrolled_labels():
         "exact duplicate label and bbox",
         "label outside controlled design vocabulary",
     }
+
+
+def test_design_second_pass_preserves_category_and_rich_description():
+    parsed = normalize_caption({"elements": [
+        {"bbox": [10, 20, 100, 200], "category": "food", "description": "glossy red tomato with green stem"},
+        {"bbox": [0, 0, 1000, 1000], "category": "background_region", "description": "solid red canvas background"},
+    ]}, "xyxy")
+    cleaned, audit = enforce_design_structure_policy(parsed)
+    elements = caption_elements(cleaned)
+    assert [item["design_category"] for item in elements] == ["food", "background_region"]
+    assert [item["desc"] for item in elements] == ["glossy red tomato with green stem", "solid red canvas background"]
+    assert audit["kept"] == 2 and audit["dropped"] == []
+
+
+def test_compact_design_context_does_not_treat_parent_child_mentions_as_coverage():
+    record = {
+        "status": "ok",
+        "route": "design",
+        "caption": caption([
+            {"type": "obj", "bbox": [10, 20, 900, 950], "desc": "A website panel featuring a red tomato, white card, and yellow folder icon."},
+            {"type": "obj", "bbox": [100, 200, 300, 400], "desc": "A white bowl containing sliced fruit."},
+        ], medium="graphic_design"),
+    }
+    context = compact_first_record(record)
+    assert context["elements"][0]["subject"] == "A website panel"
+    assert context["elements"][1]["subject"] == "A white bowl"
+    assert all("desc" not in item for item in context["elements"])
+    assert "tomato" not in json.dumps(context).casefold()
 
 
 def test_fusion_preserves_first_pass_anchor_and_adds_detail():
@@ -769,6 +804,7 @@ def test_sam_large_face_expansion_requires_confidence_and_overlap():
 
 
 def test_clean_caption_strips_internal_fields():
-    value = caption([{"type": "obj", "bbox": [1, 2, 3, 4], "desc": "x", "element_id": "p1", "owner_id": "a"}])
+    value = caption([{"type": "obj", "bbox": [1, 2, 3, 4], "desc": "x", "design_category": "food", "element_id": "p1", "owner_id": "a"}])
     cleaned = clean_caption(value)
     assert "element_id" not in caption_elements(cleaned)[0]
+    assert "design_category" not in caption_elements(cleaned)[0]

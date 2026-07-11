@@ -51,12 +51,41 @@ NESTED_DETAIL_CATEGORIES = {
     "glove",
     "sports pad",
     "microphone",
+    "button",
+    "toggle",
+    "input",
+    "card",
+    "panel",
+    "section",
+    "image",
+    "media_frame",
+    "device_frame",
+    "screen",
+    "logo",
+    "icon",
+    "badge",
+    "chip",
+    "avatar",
+    "navigation",
+    "toolbar",
+    "object",
+    "plant",
+    "food",
+    "product",
+    "furniture",
+    "equipment",
+    "illustration",
+    "decorative_asset",
+    "background_region",
 }
 
 
 def element_category(element: dict[str, Any]) -> str:
     if str(element.get("type")) == "text":
         return "text"
+    explicit = str(element.get("design_category") or "").strip().casefold()
+    if explicit:
+        return explicit
     text = str(element.get("desc") or element.get("label") or "").lower()
     prefix = text.split(":", 1)[0].strip()
     if prefix in {item[0] for item in CATEGORY_PATTERNS}:
